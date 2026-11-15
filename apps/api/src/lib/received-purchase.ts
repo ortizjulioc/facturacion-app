@@ -5,6 +5,7 @@ import type { Prisma } from "@facturacion/db";
 import { auditRow } from "./audit";
 import { buildPurchaseDraft, FULL, postPurchase, type PurchaseFull, type PurchaseInput } from "./purchases";
 import { formatDmyUtc } from "./receiver";
+import type { Env } from "../env";
 import type { TenantTx } from "../types";
 
 const unprocessable = (message: string) => new HTTPException(422, { message });
@@ -192,7 +193,7 @@ export async function registerPurchase(
   organizationId: string,
   userId: string,
   receivedId: string,
-  opts: PlanOptions & { post: boolean },
+  opts: PlanOptions & { post: boolean; env: Env },
 ): Promise<PurchaseFull> {
   const { plan, row } = await planPurchase(tx, receivedId, opts);
   const body = readIncomingBody(row.xml)!;
@@ -223,5 +224,5 @@ export async function registerPurchase(
   await tx.auditLog.create({
     data: auditRow({ organizationId, userId }, "receiver.to_purchase", "received_document", receivedId, { purchaseId: created.id, encf: row.encf, total: fromCents(created.total) }),
   });
-  return opts.post ? postPurchase(tx, organizationId, created.id, userId) : created;
+  return opts.post ? postPurchase(tx, organizationId, created.id, userId, opts.env) : created;
 }

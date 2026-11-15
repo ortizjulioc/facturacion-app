@@ -6,7 +6,7 @@ Sistema de facturación y punto de venta **multiempresa y multigiro** (tienda, r
 
 ## 0. Estado actual y cómo continuar
 
-> **Última actualización:** 2026-11-11 (último trabajo de código: 2026-10-23) · **Repositorio:** `github.com/ortizjulioc/facturacion-app` (se trabaja en la rama `dev`; `main` va atrás)
+> **Última actualización:** 2026-11-12 · **Manual de uso:** [MANUAL.md](MANUAL.md) · **Repositorio:** `github.com/ortizjulioc/facturacion-app` (se trabaja en la rama `dev`; `main` va atrás)
 > **Regla del proyecto:** el despliegue en Dokploy se hace **cuando el producto esté terminado y pulido**, no antes. Mientras tanto se desarrolla y prueba todo en local.
 
 ### 0.1 Resumen en una mirada
@@ -23,7 +23,7 @@ Sistema de facturación y punto de venta **multiempresa y multigiro** (tienda, r
 | 7 · Reportes y cumplimiento | 🔶 reporte de ventas y **formatos 606/607/608 de la DGII** (con retenciones e ITBIS al costo); falta probarlos con la pre-validación de la DGII |
 | 8 | ⬜ sin empezar |
 
-Calidad actual (todo en verde): `lint`, `typecheck`, `build` y **608 pruebas** (80 `core` + 39 de BD + 49 del motor de la caja + 14 de la caja (auto-actualización y arranque) + 22 de impresión + 103 de `ecf` (21 validan contra los XSD oficiales) + 301 de la API contra Postgres real, incluida la caja completa). Verificado además a mano en el navegador: registro → datos fiscales → secuencias → factura con código de barras → emisión → nota de crédito → factura de crédito fiscal con RNC → reportes → invitar a un cajero, que crea su cuenta con el enlace y trabaja con permisos limitados → inventario (entrada, venta que descuenta, stock bajo, bloqueo de ventas sin existencia) → proveedores y compras (factura de proveedor que da entrada al inventario con costo, E43, E41 con retenciones, reporte de compras) → restaurante (crear mesas, abrir mesa, anotar, enviar a cocina, marcar listo, cobrar una parte y luego el resto con pago dividido, la mesa queda libre, E31 exige cliente con RNC) → carta (grupos «Término» obligatorio y «Extras» con recargo, hamburguesa con opciones a RD$410, combo con partes que van a cocina y bar, envío «solo plato fuerte», factura que detalla las opciones) → caja Electron (configurar contra la API, escanear código de barras, vender con pago dividido, ticket de 80 mm con el e-NCF del bloque, sincronizar y ver la venta ya emitida en la nube) → caja con PIN, turno y devolución (identificarse con el teclado de la pantalla, PIN equivocado rechazado, turno obligatorio, vender, devolver 1 de 2 en efectivo, cerrar con diferencia que pide motivo, informe Z, sincronizar y bloquear) → impresión térmica (configurar una impresora de red simulada desde la pantalla, imprimir la prueba, ticket de venta con gaveta, nota de crédito, informe Z, y una impresora apagada que no frena la venta y se reintenta) → turnos de caja (abrir con fondo, vender en esa caja, informe X en vivo, cerrar con diferencia que exige motivo, informe Z imprimible).
+Calidad actual (todo en verde): `lint`, `typecheck`, `build` y **619 pruebas** (81 `core` + 40 de BD + 49 del motor de la caja + 14 de la caja (auto-actualización y arranque) + 22 de impresión + 109 de `ecf` (23 validan contra los XSD oficiales) + 304 de la API contra Postgres real, incluida la caja completa). Verificado además a mano en el navegador: registro → datos fiscales → secuencias → factura con código de barras → emisión → nota de crédito → factura de crédito fiscal con RNC → reportes → invitar a un cajero, que crea su cuenta con el enlace y trabaja con permisos limitados → inventario (entrada, venta que descuenta, stock bajo, bloqueo de ventas sin existencia) → proveedores y compras (factura de proveedor que da entrada al inventario con costo, E43, E41 con retenciones, reporte de compras) → restaurante (crear mesas, abrir mesa, anotar, enviar a cocina, marcar listo, cobrar una parte y luego el resto con pago dividido, la mesa queda libre, E31 exige cliente con RNC) → carta (grupos «Término» obligatorio y «Extras» con recargo, hamburguesa con opciones a RD$410, combo con partes que van a cocina y bar, envío «solo plato fuerte», factura que detalla las opciones) → caja Electron (configurar contra la API, escanear código de barras, vender con pago dividido, ticket de 80 mm con el e-NCF del bloque, sincronizar y ver la venta ya emitida en la nube) → caja con PIN, turno y devolución (identificarse con el teclado de la pantalla, PIN equivocado rechazado, turno obligatorio, vender, devolver 1 de 2 en efectivo, cerrar con diferencia que pide motivo, informe Z, sincronizar y bloquear) → impresión térmica (configurar una impresora de red simulada desde la pantalla, imprimir la prueba, ticket de venta con gaveta, nota de crédito, informe Z, y una impresora apagada que no frena la venta y se reintenta) → turnos de caja (abrir con fondo, vender en esa caja, informe X en vivo, cerrar con diferencia que exige motivo, informe Z imprimible).
 
 ### 0.2 Retomar el trabajo en otra PC
 
@@ -49,7 +49,7 @@ pnpm install
 ```bash
 pnpm db:bootstrap   # crea la base "facturacion", los roles y completa el .env (DATABASE_URL, DATABASE_URL_MIGRATE, BETTER_AUTH_SECRET)
 pnpm db:deploy      # aplica las migraciones
-pnpm dev            # web en http://localhost:3000 y API en http://localhost:3001
+pnpm turbo run dev --filter=@facturacion/web --filter=@facturacion/api   # web en http://localhost:3000 y API en http://localhost:3001 («pnpm dev» también abre la caja Electron, que falla si no está instalada)
 ```
 
 Abre `http://localhost:3000/registro`, crea una empresa y ya tienes un entorno completo. Comprobación final: `pnpm lint && pnpm typecheck && pnpm test && pnpm build`.
@@ -172,7 +172,7 @@ Cada cambio escribe en `audit_log` **dentro de la misma transacción** (si falla
 4. ✅ ~~**`packages/ecf`** + interfaz `FiscalProvider`~~: XML, firma XMLDSig, semilla → token, envío, consulta por TrackId, código de seguridad, QR, RFCE y ANECF. **Falta** validar contra los XSD oficiales.
 5. **Correr el prototipo contra TesteCF** (el script y la guía [PRUEBA-TESTECF.md](PRUEBA-TESTECF.md) ya están listos). *Necesita de ti:* el certificado digital `.p12` de pruebas, su contraseña y la empresa habilitada en la pre-certificación de la Oficina Virtual de la DGII.
 6. ✅ ~~Invitar usuarios y gestionar miembros~~: hoy se comparte un **enlace** (no se envía correo hasta elegir proveedor de correo; `sendInvitationEmail` de Better Auth es opcional y queda por conectar).
-7. **Validar RNC contra el padrón de la DGII** (archivo público) y autocompletar el nombre del cliente.
+7. ✅ ~~**Validar RNC contra el padrón de la DGII**~~ (2026-11-12: tabla `rnc_registry`, `pnpm --filter @facturacion/db import:rnc <DGII_RNC.TXT>`, `GET /v1/rnc/:rnc`; clientes y proveedores completan el nombre) (archivo público) y autocompletar el nombre del cliente.
 
 **A-bis. Facturación pendiente (Fase 2)**
 

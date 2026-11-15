@@ -557,6 +557,16 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
   });
 
   describe("clientes", () => {
+    it("consulta el padrón de RNC de la DGII para completar el nombre", async () => {
+      const b = await owner("rnc1");
+      await prisma.rncRegistry.upsert({ where: { rnc: "131246796" }, create: { rnc: "131246796", name: "COMERCIO, SRL", status: "ACTIVO" }, update: {} });
+      await prisma.rncRegistry.upsert({ where: { rnc: "00112345678" }, create: { rnc: "00112345678", name: "JUAN PEREZ", status: "SUSPENDIDO" }, update: {} });
+      expect((await json(await get("/v1/rnc/1-31-24679-6", b.cookie))).data).toMatchObject({ rnc: "131246796", name: "COMERCIO, SRL", active: true });
+      expect((await json(await get("/v1/rnc/001-1234567-8", b.cookie))).data).toMatchObject({ active: false, status: "SUSPENDIDO" });
+      expect((await get("/v1/rnc/999999999", b.cookie)).status).toBe(404);
+      expect((await get("/v1/rnc/123", b.cookie)).status).toBe(422);
+    });
+
     it("normaliza el RNC y la cédula", async () => {
       const { cookie } = await owner("c1");
       const rnc = await post(
@@ -5771,6 +5781,71 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
       expect(again.status).toBe("ISSUED");
       // Lo que no fue rechazado no se sustituye.
       expect((await post(`/v1/documents/${again.id}/replace`, {}, b.cookie)).status).toBe(409);
+    });
+
+    it("NCF de papel: nota de crédito sobre un B01 y E31 que reemplaza un comprobante de contingencia (solo a la DGII)", async () => {
+      const b = await emisor("dgpap");
+      expect((await post("/v1/sequences", seqBody("E34", 1, 10), b.cookie)).status).toBe(201);
+      const cust = customers.get(b)!;
+      dgii.directory.set("131246796", { nombre: "Cliente", rnc: "131246796", urlRecepcion: "https://comprador.example", urlAceptacion: null, urlOpcional: null });
+
+      // Nota de crédito sobre una factura de papel anterior a la facturación electrónica.
+      const note = await createDraft(b, {
+        type: "E34", customerId: cust.id, referencedNcf: "b01-00000050", referencedDate: "2026-02-01", modificationCode: 3, notes: "Devolución",
+        lines: [{ name: "Devolución", unitPrice: "100.00", tax: "ITBIS18", quantity: "1" }], payments: [],
+      });
+      expect(note).toMatchObject({ referencedEncf: "B0100000050", referencedIssuedAt: "2026-02-01", referencedDocumentId: null });
+      const issuedNote = (await json(await issue(b, note.id))).data;
+      expect(issuedNote.encf).toBe("E340000000001");
+      const noteXml = (await withTenant(prisma, b.orgId).document.findFirstOrThrow({ where: { id: note.id } })).ecfXml!;
+      expect(noteXml).toContain("<InformacionReferencia><NCFModificado>B0100000050</NCFModificado><FechaNCFModificado>01-02-2026</FechaNCFModificado><CodigoModificacion>3</CodigoModificacion>");
+
+      // E31 que reemplaza un B01 entregado durante una contingencia: código 4, va a la DGII pero no al comprador.
+      const repl = await createDraft(b, { type: "E31", customerId: cust.id, referencedNcf: "B0100000077", referencedDate: "2026-03-09", modificationCode: 4 });
+      const issued = (await json(await issue(b, repl.id))).data;
+      const xml = (await withTenant(prisma, b.orgId).document.findFirstOrThrow({ where: { id: repl.id } })).ecfXml!;
+      expect(xml).toContain("<NCFModificado>B0100000077</NCFModificado><FechaNCFModificado>09-03-2026</FechaNCFModificado><CodigoModificacion>4</CodigoModificacion></InformacionReferencia>");
+      await run(b, step());
+      await run(b, step());
+      expect((await detail(b, issued.id)).status).toBe("ACCEPTED");
+      expect((await detail(b, issued.id)).delivery).toBeNull();
+
+      // Reglas: un E31 solo reemplaza un B01; una nota no usa el código 4; el NCF debe ser de papel y llevar fecha.
+      const bad = (over: Json) => post("/v1/documents", draftBody(b, { type: "E31", customerId: cust.id, ...over }), b.cookie);
+      expect((await bad({ referencedNcf: "B0200000001", referencedDate: "2026-03-09", modificationCode: 4 })).status).toBe(400);
+      expect((await bad({ referencedNcf: "B0100000001", referencedDate: "2026-03-09", modificationCode: 3 })).status).toBe(400);
+      expect((await bad({ referencedNcf: "E310000000001", referencedDate: "2026-03-09", modificationCode: 4 })).status).toBe(400);
+      expect((await bad({ referencedNcf: "B0100000001", modificationCode: 4 })).status).toBe(400);
+      const badNote = await post("/v1/documents", draftBody(b, { type: "E34", customerId: cust.id, referencedNcf: "B0100000050", referencedDate: "2026-02-01", modificationCode: 4, payments: [] }), b.cookie);
+      expect(badNote.status).toBe(400);
+    });
+
+    it("una compra E41 se firma al registrarla y se envía a la DGII por la misma cola", async () => {
+      const b = await emisor("dg41");
+      expect((await post("/v1/sequences", seqBody("E41", 1, 10), b.cookie)).status).toBe(201);
+      const supplier = (await json(await post("/v1/suppliers", { name: "Pedro Mecánico", documentType: "CEDULA", documentNumber: "00112345678" }, b.cookie))).data;
+      const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Santo_Domingo" }).format(new Date());
+      const draft = (await json(await post("/v1/purchases", {
+        kind: "E41", branchId: b.branch.id, supplierId: supplier.id, invoiceDate: today, expenseType: 2, isrWithheld: "10.00",
+        lines: [{ name: "Reparación", quantity: "1", unitCost: "100.00", tax: "EXENTO" }],
+      }, b.cookie))).data;
+      const posted = await post(`/v1/purchases/${draft.id}/post`, {}, b.cookie);
+      expect(posted.status, JSON.stringify(await posted.clone().json())).toBe(200);
+      const p = (await json(posted)).data;
+      expect(p).toMatchObject({ status: "POSTED", ncf: "E410000000001", fiscal: { state: "PENDING" } });
+      expect(p.ecf.securityCode).toHaveLength(6);
+
+      expect(await run(b, step())).toMatchObject({ sent: 1 });
+      const file = dgii.received.at(-1)!;
+      expect(file.name).toBe("101001577E410000000001.xml");
+      expect(file.xml).toContain("<RNCComprador>00112345678</RNCComprador>");
+      expect(file.xml).toContain("<TotalISRRetencion>10.00</TotalISRRetencion>");
+      expect(verifyEcfSignature(file.xml)).toBe(true);
+      expect(await run(b, step())).toMatchObject({ accepted: 1 });
+      const done = (await json(await get(`/v1/purchases/${draft.id}`, b.cookie))).data;
+      expect(done.fiscal).toMatchObject({ state: "DONE", dgiiStatus: "Aceptado" });
+      // No genera entrega a un comprador (es una compra) y no rompe la cola del Resumen.
+      expect((await get("/v1/fiscal/queue", b.cookie)).status).toBe(200);
     });
 
     it("modo certificación: arma, firma y envía documentos del set dados campo por campo", async () => {

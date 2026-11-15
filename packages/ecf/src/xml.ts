@@ -41,10 +41,10 @@ export const unitCode = (unit: string | null | undefined): string =>
   (unit && UNIT_CODES[unit.trim().toUpperCase()]) || DEFAULT_UNIT_CODE;
 
 /** IndicadorFacturacion de cada línea. */
-const BILLING_INDICATOR: Record<TaxCode, string> = { ITBIS18: "1", ITBIS16: "2", ITBIS0: "3", EXENTO: "4" };
+export const BILLING_INDICATOR: Record<TaxCode, string> = { ITBIS18: "1", ITBIS16: "2", ITBIS0: "3", EXENTO: "4" };
 
 /** FormaPago de la DGII: 1 efectivo, 2 cheque/transferencia/depósito, 3 tarjeta, 4 crédito, 8 otras. */
-const PAYMENT_CODES: Record<EcfPaymentMethod, string> = {
+export const PAYMENT_CODES: Record<EcfPaymentMethod, string> = {
   CASH: "1",
   TRANSFER: "2",
   CHECK: "2",
@@ -324,7 +324,8 @@ function referencia(input: EcfInput): XmlNode | null {
     leaf("NCFModificado", r.encf),
     leaf("FechaNCFModificado", formatDate(r.issuedAt)),
     leaf("CodigoModificacion", r.code),
-    leaf("RazonModificacion", r.reason ? clean(r.reason, 90) : null),
+    // El 31 y el 32 (reemplazo de contingencia) no tienen RazonModificacion en su XSD; solo las notas.
+    isModifier(input.type) ? leaf("RazonModificacion", r.reason ? clean(r.reason, 90) : null) : null,
   );
 }
 

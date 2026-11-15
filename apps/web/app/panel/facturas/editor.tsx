@@ -15,6 +15,7 @@ import {
   TAX_CODES,
   TAX_LABELS,
   TEXT_CORRECTION_CODE,
+  CONTINGENCY_REPLACEMENT_CODE,
   toCents,
   toMilli,
   type DocumentType,
@@ -217,7 +218,12 @@ function EditorForm({
   const [propina, setPropina] = useState(doc?.propinaLegal ?? false);
   const [notes, setNotes] = useState(doc?.notes ?? "");
   const [dueDate, setDueDate] = useState(doc?.paymentDueDate ?? "");
-  const [code, setCode] = useState(String(doc?.modificationCode ?? 3));
+  const [code, setCode] = useState(String(doc?.modificationCode && doc.modificationCode <= 3 ? doc.modificationCode : 3));
+  // NCF que no está en el sistema: en papel (nota sobre una factura anterior) o la serie B que este e-CF reemplaza.
+  const paperRef = Boolean(doc && !doc.referencedDocumentId && doc.referencedEncf);
+  const [paperNcf, setPaperNcf] = useState(paperRef ? (doc?.referencedEncf ?? "") : "");
+  const [paperDate, setPaperDate] = useState(paperRef ? (doc?.referencedIssuedAt ?? "") : "");
+  const [contingency, setContingency] = useState(Boolean(doc && doc.modificationCode === 4));
   const [lines, setLines] = useState<EditorLine[]>(doc ? linesFromDoc(doc) : []);
   const [payments, setPayments] = useState<EditorPayment[]>(
     doc?.payments.map((p) => ({
@@ -270,12 +276,15 @@ function EditorForm({
   const creditSale =
     !modifier && payments.some((p) => num(p.amount)) && payments.filter((p) => num(p.amount)).every((p) => p.method === "CREDIT");
 
+  // Nota sin comprobante del sistema (sobre un NCF de papel) o E31/E32 que reemplaza un comprobante de contingencia.
+  const usesPaper = (modifier && !referenced) || (!modifier && contingency);
+
   function buildPayload() {
     return {
       type,
       branchId,
       terminalId: terminalId || null,
-      customerId: !modifier && customerId ? customerId : null,
+      customerId: (!modifier || !referenced) && customerId ? customerId : null,
       buyer:
         !modifier && !customerId && (buyerName.trim() || buyerDocNumber.trim())
           ? {
@@ -290,7 +299,9 @@ function EditorForm({
       notes: notes.trim(),
       paymentDueDate: creditSale && dueDate ? dueDate : null,
       referencedDocumentId: modifier ? (referenced?.id ?? null) : null,
-      modificationCode: modifier ? Number(code) : null,
+      referencedNcf: usesPaper ? paperNcf.trim() || null : null,
+      referencedDate: usesPaper ? paperDate || null : null,
+      modificationCode: modifier ? Number(code) : contingency ? CONTINGENCY_REPLACEMENT_CODE : null,
       lines: lines.map((l) => ({
         productId: l.productId,
         name: l.name.trim() || undefined,
@@ -378,7 +389,7 @@ function EditorForm({
             disabled={Boolean(doc) || Boolean(referenced)}
             onChange={(e) => setType(e.target.value as EcfType)}
           >
-            {ECF_TYPES.filter((t) => !isModifier(t) || referenced || doc).map((t) => (
+            {ECF_TYPES.map((t) => (
               <option key={t} value={t}>
                 {t} · {ECF_LABELS[t]}
               </option>
@@ -427,11 +438,35 @@ function EditorForm({
                 <p className="mt-1 text-xs text-zinc-500">Solo corrige texto: deja los precios en cero (la DGII exige los montos en cero).</p>
               )}
             </Field>
-            {referenced && (
+            {referenced ? (
               <p className="text-sm text-zinc-600 md:col-span-2 dark:text-zinc-400">
                 Comprador: <strong>{referenced.buyerName ?? "Consumidor final"}</strong> ·
                 Original: {money(referenced.total, referenced.currency)}
               </p>
+            ) : (
+              <>
+                <p className="text-sm text-zinc-600 md:col-span-4 dark:text-zinc-400">
+                  Nota sobre una factura que no está en el sistema (en papel, serie B o el formato anterior A/P). Para una
+                  factura del sistema, ábrela y usa «Nota de crédito» o «Nota de débito».
+                </p>
+                <Field label="NCF en papel que modifica">
+                  <Input value={paperNcf} placeholder="B0100000050" onChange={(e) => setPaperNcf(e.target.value)} />
+                </Field>
+                <Field label="Fecha de ese NCF">
+                  <Input type="date" value={paperDate} onChange={(e) => setPaperDate(e.target.value)} />
+                </Field>
+                <Field label="Cliente" className="md:col-span-2">
+                  <CustomerPicker
+                    value={customerId}
+                    label={customerLabel}
+                    requireRnc={false}
+                    onChange={(id, label) => {
+                      setCustomerId(id);
+                      setCustomerLabel(label);
+                    }}
+                  />
+                </Field>
+              </>
             )}
           </>
         ) : (
@@ -462,6 +497,22 @@ function EditorForm({
                   onChange={(e) => setRate(e.target.value)}
                 />
               </Field>
+            )}
+            {/* Contingencia por imposibilidad técnica: se entregó un comprobante en papel serie B y ahora se emite el e-CF
+                que lo reemplaza (código 4). Va solo a la DGII. */}
+            <label className="flex items-center gap-2 text-sm md:col-span-4">
+              <input type="checkbox" checked={contingency} onChange={(e) => setContingency(e.target.checked)} />
+              Reemplaza un comprobante en papel (serie B) emitido durante una contingencia
+            </label>
+            {contingency && (
+              <>
+                <Field label={type === "E31" ? "NCF en papel (B01…)" : "NCF en papel (B02…)"}>
+                  <Input value={paperNcf} placeholder={type === "E31" ? "B0100000001" : "B0200000001"} onChange={(e) => setPaperNcf(e.target.value)} />
+                </Field>
+                <Field label="Fecha del comprobante en papel">
+                  <Input type="date" value={paperDate} onChange={(e) => setPaperDate(e.target.value)} />
+                </Field>
+              </>
             )}
             {!customerId && type === "E32" && (
               <div className="grid gap-4 md:col-span-4 md:grid-cols-3">
@@ -660,6 +711,13 @@ function EditorForm({
             </p>
           )}
         </div>
+        {/* El e-CF declara una sola vez si los precios incluyen ITBIS (IndicadorMontoGravado): se avisa antes de emitir. */}
+        {new Set(lines.map((l) => l.priceIncludesTax)).size > 1 && (
+          <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+            Hay líneas con el precio con ITBIS incluido y otras sin incluir. La DGII exige que todo el comprobante use la
+            misma forma: marca o desmarca «Precio con impuesto incluido» en todas las líneas para poder emitirlo.
+          </p>
+        )}
       </section>
 
       <div className="grid gap-6 md:grid-cols-2">

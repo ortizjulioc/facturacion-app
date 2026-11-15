@@ -167,10 +167,14 @@ export function ResumenView() {
 }
 
 type FiscalQueue = {
-  failed: { documentId: string; encf: string | null; error: string | null }[];
-  rejected: { documentId: string; encf: string | null; messages: string[] }[];
-  overdue: { documentId: string; encf: string | null; error: string | null }[];
+  failed: { documentId: string | null; purchaseId: string | null; encf: string | null; error: string | null }[];
+  rejected: { documentId: string | null; purchaseId: string | null; encf: string | null; messages: string[] }[];
+  overdue: { documentId: string | null; purchaseId: string | null; encf: string | null; error: string | null }[];
 };
+
+/** Enlace a la factura o, si es un E41/E43, a la compra. */
+const hrefOf = (r: { documentId: string | null; purchaseId: string | null }) =>
+  r.documentId ? `/panel/facturas/${r.documentId}` : `/panel/compras/${r.purchaseId}`;
 
 /** Envíos a la DGII que necesitan atención: rechazados (sustituirlos), fallidos (revisar y reintentar) y atrasados. */
 function FiscalAlerts({ queue }: { queue: FiscalQueue }) {
@@ -178,17 +182,17 @@ function FiscalAlerts({ queue }: { queue: FiscalQueue }) {
     {
       title: "Rechazados por la DGII: sustitúyelos por otro comprobante",
       tone: "red",
-      rows: queue.rejected.map((r) => ({ id: r.documentId, encf: r.encf, why: r.messages.join(" · ") })),
+      rows: queue.rejected.map((r) => ({ href: hrefOf(r), encf: r.encf, why: r.messages.join(" · ") })),
     },
     {
       title: "No se pudieron enviar: revisa el motivo y reintenta",
       tone: "red",
-      rows: queue.failed.map((r) => ({ id: r.documentId, encf: r.encf, why: r.error ?? "" })),
+      rows: queue.failed.map((r) => ({ href: hrefOf(r), encf: r.encf, why: r.error ?? "" })),
     },
     {
       title: "Atrasados: la DGII exige enviarlos en 72 horas",
       tone: "amber",
-      rows: queue.overdue.map((r) => ({ id: r.documentId, encf: r.encf, why: r.error ?? "Esperando a la DGII" })),
+      rows: queue.overdue.map((r) => ({ href: hrefOf(r), encf: r.encf, why: r.error ?? "Esperando a la DGII" })),
     },
   ].filter((g) => g.rows.length > 0);
   if (groups.length === 0) return null;
@@ -209,8 +213,8 @@ function FiscalAlerts({ queue }: { queue: FiscalQueue }) {
           </p>
           <ul className="mt-2 space-y-1">
             {g.rows.slice(0, 5).map((r) => (
-              <li key={r.id}>
-                <Link href={`/panel/facturas/${r.id}`} className="font-medium tabular-nums underline">
+              <li key={r.href}>
+                <Link href={r.href} className="font-medium tabular-nums underline">
                   {r.encf ?? "Sin e-NCF"}
                 </Link>
                 {r.why && <span className="ml-2">{r.why}</span>}

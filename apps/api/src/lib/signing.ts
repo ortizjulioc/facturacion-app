@@ -2,6 +2,7 @@ import { HTTPException } from "hono/http-exception";
 import { fromCents, parseEncf, type EcfType, type ModificationCode } from "@facturacion/core";
 import {
   buildEcf,
+  buildPurchaseEcf,
   buildRfce,
   certificateBase64,
   formatDateTime,
@@ -132,6 +133,12 @@ async function ecfInputFor(tx: TenantTx, doc: DocumentFull, profile: Profile): P
       if (!doc.modificationCode) throw new EcfError("La nota no indica su código de modificación");
       reference = { encf: original.encf, issuedAt: original.issuedAt, code: doc.modificationCode as ModificationCode, reason: doc.notes };
     }
+  } else if (doc.referencedEncf && doc.referencedIssuedAt) {
+    // NCF que no está en el sistema: en papel (nota de crédito/débito) o el serie B que se reemplaza tras una
+    // contingencia (código 4). La fecha es solo día: se lleva al mediodía para que no cambie al pasarla a hora RD.
+    if (!doc.modificationCode) throw new EcfError("El comprobante no indica su código de modificación");
+    const day = doc.referencedIssuedAt.toISOString().slice(0, 10);
+    reference = { encf: doc.referencedEncf, issuedAt: new Date(`${day}T16:00:00Z`), code: doc.modificationCode as ModificationCode, reason: doc.notes };
   }
 
   return {
@@ -253,3 +260,54 @@ export async function signIssued(tx: TenantTx, env: Env, organizationId: string,
   return tx.document.update({ where: { id }, data: sig!, include: FULL });
 }
 
+
+// ───────────── Compras que emite la empresa (E41 y E43) ─────────────
+
+type PurchaseToSign = Prisma.PurchaseGetPayload<{ include: { lines: true } }>;
+
+/**
+ * Firma el E41 o E43 de una compra al registrarla (con su e-NCF ya asignado). null si la empresa no tiene certificado
+ * (en pruebas se puede registrar sin firmar; en producción, quien llama lo impide).
+ */
+export async function signPurchaseData(tx: TenantTx, env: Env, organizationId: string, p: PurchaseToSign, profile: Profile, at: Date = new Date()): Promise<Signature | null> {
+  if (p.kind !== "E41" && p.kind !== "E43") return null;
+  // En dólares aún no se firma (falta el área OtraMoneda); igual que las ventas, queda sin firmar y en producción no se emite.
+  if (p.currency !== "DOP") return null;
+  const cert = await loadSigner(tx, env, organizationId);
+  if (!cert) return null;
+  try {
+    if (!p.ncf) throw new EcfError("La compra aún no tiene e-NCF");
+    const expiry = await sequenceExpiry(tx, p.ncf);
+    if (!expiry) throw new EcfError("No se encontró la secuencia del e-NCF");
+    const xml = buildPurchaseEcf({
+      type: p.kind,
+      encf: p.ncf,
+      sequenceExpiry: expiry,
+      issuedAt: new Date(`${p.invoiceDate.toISOString().slice(0, 10)}T16:00:00Z`),
+      seller: sellerOf(profile),
+      supplier: p.kind === "E41" ? { docType: p.supplierDocType, docNumber: p.supplierDocNumber, name: p.supplierName } : null,
+      lines: p.lines.map((l) => ({
+        name: l.name,
+        unit: l.unit,
+        quantity: l.quantity,
+        unitCost: l.unitCost,
+        priceIncludesTax: l.priceIncludesTax,
+        tax: l.tax,
+        gross: l.gross,
+        discount: l.discount,
+        base: l.base,
+        taxAmount: l.taxAmount,
+        total: l.total,
+      })),
+      totals: { base18: p.base18, tax18: p.tax18, base16: p.base16, tax16: p.tax16, base0: p.base0, baseExempt: p.baseExempt, totalTax: p.totalTax, total: p.total },
+      itbisWithheld: p.itbisWithheld,
+      isrWithheld: p.isrWithheld,
+      paymentMethod: p.paymentMethod,
+    });
+    const signed = signEcf(xml, cert, at);
+    return { ecfXml: signed.xml, securityCode: signed.securityCode, signedAt: signed.signedAt };
+  } catch (e) {
+    if (e instanceof EcfError) throw unprocessable(`No se pudo firmar el comprobante de la compra: ${e.message}`);
+    throw e;
+  }
+}

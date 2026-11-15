@@ -183,6 +183,6 @@ export const purchases = new Hono<AppEnv>()
   // Registra la compra: asigna el e-NCF (E41/E43), da entrada al inventario y la congela.
   .post("/:id/post", zv("param", uuidParam), async (c) => {
     const { id } = c.req.valid("param");
-    const purchase = await c.get("run")((tx) => postPurchase(tx, c.get("organizationId"), id, c.get("user").id));
+    const purchase = await c.get("run")((tx) => postPurchase(tx, c.get("organizationId"), id, c.get("user").id, c.get("deps").env));
     return c.json({ data: purchaseDto(purchase) });
   });

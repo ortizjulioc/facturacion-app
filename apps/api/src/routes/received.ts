@@ -145,6 +145,7 @@ export const received = new Hono<AppEnv>()
         paymentMethod: input.paymentMethod ?? null,
         ...(input.mappings ? { mappings: input.mappings } : {}),
         post: input.post,
+        env: c.get("deps").env,
       });
       await tx.auditLog.create({ data: auditEntry(c, "receiver.purchase", "purchase", purchase.id, { receivedId: id, posted: input.post }) });
       return { purchase, received: await tx.receivedDocument.findFirstOrThrow({ where: { id } }) };

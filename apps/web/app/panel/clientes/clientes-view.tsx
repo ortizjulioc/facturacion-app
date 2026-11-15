@@ -18,6 +18,7 @@ import {
 } from "@/components/ui";
 import { useDialogs } from "@/components/dialogs";
 import { usePanel } from "@/components/panel-context";
+import { useRncLookup } from "@/components/rnc-lookup";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useDebounced, useQuery } from "@/lib/use-query";
 
@@ -210,6 +211,7 @@ function CustomerForm({
   const { toast } = useDialogs();
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const rnc = useRncLookup();
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -270,6 +272,7 @@ function CustomerForm({
         <Field label="Número">
           <Input
             name="documentNumber"
+            onBlur={rnc.onBlur}
             defaultValue={
               customer?.documentType && customer.documentNumber
                 ? formatDocument(
@@ -279,6 +282,7 @@ function CustomerForm({
                 : ""
             }
           />
+          {rnc.hint}
         </Field>
         <Field label="Correo">
           <Input name="email" type="email" defaultValue={customer?.email ?? ""} />

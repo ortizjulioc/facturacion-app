@@ -90,3 +90,16 @@ describe("buyerErrors", () => {
     expect(buyerErrors("E33", 999_999_999n, none)).toEqual([]);
   });
 });
+
+describe("NCF en papel y reemplazo de contingencia", () => {
+  it("reconoce la serie B y el formato anterior A/P", async () => {
+    const { normalizePaperNcf, contingencyTypeOf } = await import("./ecf");
+    expect(normalizePaperNcf(" b01-00000001 ")).toBe("B0100000001");
+    expect(normalizePaperNcf("A010010010100000001")).toBe("A010010010100000001");
+    expect(normalizePaperNcf("E310000000001")).toBeNull();
+    expect(normalizePaperNcf("B01000001")).toBeNull();
+    expect(contingencyTypeOf("B0100000001")).toBe("E31");
+    expect(contingencyTypeOf("B0200000001")).toBe("E32");
+    expect(contingencyTypeOf("B0400000001")).toBeNull();
+  });
+});

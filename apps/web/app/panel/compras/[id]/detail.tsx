@@ -215,6 +215,34 @@ export function PurchaseDetail({ id }: { id: string }) {
             )}
           </div>
         </div>
+        {/* E41/E43: comprobante electrónico que emite la empresa (firma y envío a la DGII). */}
+        {(p.ecf || p.fiscal) && (
+          <section className="space-y-1 rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+            <p className="text-xs uppercase tracking-wide text-zinc-500">Comprobante electrónico</p>
+            {p.ecf && (
+              <p className="text-zinc-600 dark:text-zinc-400">
+                Código de seguridad: <span className="font-mono">{p.ecf.securityCode}</span> · firmado {formatDateTime(p.ecf.signedAt)}
+              </p>
+            )}
+            {p.fiscal ? (
+              <>
+                <p>
+                  <Badge tone={p.fiscal.state === "DONE" && p.fiscal.dgiiStatus?.startsWith("Aceptado") ? "success" : p.fiscal.state === "FAILED" || p.fiscal.dgiiStatus === "Rechazado" ? "warning" : "neutral"}>
+                    {p.fiscal.state === "DONE" ? (p.fiscal.dgiiStatus ?? "Respondido") : p.fiscal.state === "SENT" ? "Enviado, esperando a la DGII" : p.fiscal.state === "FAILED" ? "No se pudo enviar" : "Por enviar a la DGII"}
+                  </Badge>
+                </p>
+                {p.fiscal.messages.map((m) => (
+                  <p key={m} className="text-zinc-600 dark:text-zinc-400">
+                    {m}
+                  </p>
+                ))}
+                {p.fiscal.error && <p className="text-amber-700 dark:text-amber-300">{p.fiscal.error}</p>}
+              </>
+            ) : (
+              p.ecf && <p className="text-zinc-500">Firmado; el envío automático a la DGII está apagado en Configuración fiscal.</p>
+            )}
+          </section>
+        )}
       </article>
 
       {draft && (

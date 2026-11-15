@@ -26,8 +26,10 @@ const DELIVERED_TYPES = new Set(["E31", "E33", "E34"]);
 export async function enqueueDelivery(
   tx: TenantTx,
   organizationId: string,
-  doc: { id: string; type: string; buyerDocType: string | null; buyerDocNumber: string | null },
+  doc: { id: string; type: string; buyerDocType: string | null; buyerDocNumber: string | null; modificationCode?: number | null },
 ): Promise<boolean> {
+  // El e-CF que reemplaza un comprobante de contingencia se envía solo a la DGII: el cliente ya tiene el de papel.
+  if (doc.modificationCode === 4) return false;
   if (!DELIVERED_TYPES.has(doc.type) || !doc.buyerDocNumber || (doc.buyerDocType !== "RNC" && doc.buyerDocType !== "CEDULA")) return false;
   if (await tx.ecfDelivery.findFirst({ where: { documentId: doc.id }, select: { id: true } })) return false;
   await tx.ecfDelivery.create({ data: { organizationId, documentId: doc.id, buyerRnc: doc.buyerDocNumber } });

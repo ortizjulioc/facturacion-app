@@ -412,6 +412,9 @@ model Document {
   /// Solo notas de crédito/débito.
   referencedDocumentId  String?           @db.Uuid
   referencedEncf        String?
+  /// Fecha del comprobante referenciado cuando no está en el sistema: un NCF de papel (serie B, A o P) que se modifica
+  /// con una nota, o el comprobante de contingencia (serie B) que este e-CF reemplaza con el código 4.
+  referencedIssuedAt    DateTime?         @db.Date
   modificationCode      Int?
   // Totales en centavos, calculados SIEMPRE en el servidor con @facturacion/core.
   totalDiscount         BigInt            @default(0)
@@ -607,6 +610,11 @@ model Purchase {
   stockMovements     StockMovement[]
   /// El e-CF recibido de un proveedor del que nació esta compra, si fue así.
   receivedDocument   ReceivedDocument?
+  /// E41/E43 firmado al registrar (XML completo), su código de seguridad, el instante de la firma y su envío a la DGII.
+  ecfXml             String?
+  securityCode       String?
+  signedAt           DateTime?
+  fiscalSubmission   FiscalSubmission?
 
   @@unique([organizationId, supplierId, ncf])
   @@index([organizationId, status])
@@ -1031,7 +1039,9 @@ enum FiscalKind {
 model FiscalSubmission {
   id             String       @id @default(uuid(7)) @db.Uuid
   organizationId String
-  documentId     String       @unique @db.Uuid
+  /// El comprobante de venta que se envía, o la compra (E41/E43) que emitió la empresa: exactamente uno de los dos.
+  documentId     String?      @unique @db.Uuid
+  purchaseId     String?      @unique @db.Uuid
   kind           FiscalKind   @default(ECF)
   state          FiscalState  @default(PENDING)
   trackId        String?
@@ -1054,7 +1064,8 @@ model FiscalSubmission {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  document       Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  document       Document?    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  purchase       Purchase?    @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
 
   @@index([state, nextAttemptAt])
   @@index([organizationId, state])
@@ -1177,4 +1188,19 @@ model SequenceAnnulment {
   @@index([organizationId, createdAt])
   @@index([sequenceId, state])
   @@map("sequence_annulment")
+}
+
+/// Padrón público de contribuyentes de la DGII (archivo «DGII_RNC»): sirve para validar un RNC/cédula y completar el
+/// nombre de clientes y proveedores. Es información pública y común a todas las empresas: no lleva organizationId ni
+/// RLS. Se carga con `pnpm --filter @facturacion/db import:rnc <archivo>`.
+model RncRegistry {
+  /// RNC (9 dígitos) o cédula (11), solo dígitos.
+  rnc       String   @id
+  name      String
+  tradeName String?
+  /// Estado en la DGII tal como viene en el archivo (ACTIVO, SUSPENDIDO, DADO DE BAJA…).
+  status    String?
+  updatedAt DateTime @updatedAt
+
+  @@map("rnc_registry")
 }

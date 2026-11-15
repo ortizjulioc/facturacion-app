@@ -7,6 +7,9 @@ import {
   fromCents,
   fromMilli,
   isModifier,
+  normalizePaperNcf,
+  contingencyTypeOf,
+  CONTINGENCY_REPLACEMENT_CODE,
   normalizeDocument,
   TAX_CODES,
   toCents,
@@ -72,7 +75,11 @@ export const documentInput = z
     propinaLegal: z.boolean().default(false),
     notes: optionalText(1000),
     referencedDocumentId: z.uuid().nullish(),
-    modificationCode: z.number().int().min(1).max(3, "Una nota de débito o crédito usa los códigos 1 a 3").nullish(),
+    modificationCode: z.number().int().min(1).max(4).nullish(),
+    /** NCF que no está en el sistema: en papel (B/A/P) que modifica una nota, o la serie B que un E31/E32 reemplaza (código 4). */
+    referencedNcf: z.string().trim().max(25).nullish(),
+    /** Fecha (AAAA-MM-DD) de ese NCF. */
+    referencedDate: isoDate.nullish(),
     lines: z.array(lineInput).min(1, "Agrega al menos una línea").max(500),
     payments: z.array(paymentInput).max(20).default([]),
     /** Fecha límite de pago (AAAA-MM-DD). Solo se guarda si toda la venta es a crédito; ahí es obligatoria al emitir. */
@@ -93,21 +100,20 @@ export const documentInput = z
         message: "Indica la tasa de cambio del dólar",
       });
     }
+    const issue = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+    const paper = v.referencedNcf ? normalizePaperNcf(v.referencedNcf) : null;
+    if (v.referencedNcf && !paper) issue("referencedNcf", "El NCF debe ser de papel: serie B (p. ej. B0100000001) o el formato anterior A/P");
+    if (v.referencedNcf && !v.referencedDate) issue("referencedDate", "Indica la fecha del comprobante referenciado");
     if (isModifier(v.type)) {
-      if (!v.referencedDocumentId) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["referencedDocumentId"],
-          message: "Indica el comprobante que modifica",
-        });
-      }
-      if (!v.modificationCode) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["modificationCode"],
-          message: "Indica el código de modificación",
-        });
-      }
+      if (!v.referencedDocumentId && !v.referencedNcf) issue("referencedDocumentId", "Indica el comprobante que modifica");
+      if (v.referencedDocumentId && v.referencedNcf) issue("referencedNcf", "Indica un comprobante del sistema o un NCF de papel, no los dos");
+      if (!v.modificationCode) issue("modificationCode", "Indica el código de modificación");
+      else if (v.modificationCode > 3) issue("modificationCode", "Una nota de débito o crédito usa los códigos 1 a 3");
+    } else if (v.referencedNcf) {
+      // E31/E32 que reemplaza un comprobante en papel emitido durante una contingencia (Instructivo de Contingencia).
+      if (v.modificationCode !== CONTINGENCY_REPLACEMENT_CODE) issue("modificationCode", "El reemplazo de un comprobante de contingencia usa el código 4");
+      if (v.referencedDocumentId) issue("referencedDocumentId", "Un reemplazo de contingencia no referencia comprobantes del sistema");
+      if (paper && contingencyTypeOf(paper) !== v.type) issue("referencedNcf", "Un E31 reemplaza un B01 y un E32 un B02");
     } else if (v.referencedDocumentId || v.modificationCode) {
       ctx.addIssue({
         code: "custom",
@@ -288,7 +294,8 @@ export async function buildDraft(
     notes: input.notes ?? null,
     paymentDueDate: isCreditSale(payments) && input.paymentDueDate ? new Date(`${input.paymentDueDate}T00:00:00Z`) : null,
     referencedDocumentId: referenced?.id ?? null,
-    referencedEncf: referenced?.encf ?? null,
+    referencedEncf: referenced?.encf ?? (input.referencedNcf ? normalizePaperNcf(input.referencedNcf) : null),
+    referencedIssuedAt: !referenced && input.referencedDate ? new Date(`${input.referencedDate}T00:00:00Z`) : null,
     modificationCode: input.modificationCode ?? null,
     totalDiscount: totals.totalDiscount,
     subtotal: totals.subtotal,
@@ -387,6 +394,8 @@ export const documentSummaryDto = (d: Prisma.DocumentGetPayload<object>) => ({
   currency: d.currency,
   total: m(d.total),
   referencedEncf: d.referencedEncf,
+  /** Fecha del NCF referenciado cuando no está en el sistema (papel o contingencia). */
+  referencedIssuedAt: d.referencedIssuedAt ? d.referencedIssuedAt.toISOString().slice(0, 10) : null,
   issuedAt: d.issuedAt,
   createdAt: d.createdAt,
 });
@@ -519,6 +528,8 @@ export function replacementInput(doc: DocumentFull): DocumentInput {
     propinaLegal: doc.propinaLegal,
     notes: `Sustituye el e-CF ${doc.encf} rechazado por la DGII${doc.notes ? ` · ${doc.notes}` : ""}`.slice(0, 1000),
     referencedDocumentId: doc.referencedDocumentId,
+    referencedNcf: doc.referencedDocumentId ? null : doc.referencedEncf,
+    referencedDate: doc.referencedIssuedAt ? doc.referencedIssuedAt.toISOString().slice(0, 10) : null,
     modificationCode: doc.modificationCode,
     paymentDueDate: doc.paymentDueDate ? doc.paymentDueDate.toISOString().slice(0, 10) : null,
     lines: doc.lines.map((l) => ({

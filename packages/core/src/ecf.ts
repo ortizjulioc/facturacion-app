@@ -48,6 +48,20 @@ export type ModificationCode = keyof typeof MODIFICATION_CODES;
 export const NOTE_MODIFICATION_CODES = [1, 2, 3] as const satisfies readonly ModificationCode[];
 /** Código 2: la nota solo corrige texto y va con montos en cero. */
 export const TEXT_CORRECTION_CODE = 2;
+/** Código 4: el e-CF (31 o 32) reemplaza un comprobante en papel serie B emitido en contingencia. */
+export const CONTINGENCY_REPLACEMENT_CODE = 4;
+
+/**
+ * NCF en papel (no electrónico): serie B (B + tipo de 2 dígitos + 8 de secuencia, p. ej. B0100000001) o el formato
+ * anterior A/P de 19 caracteres. Se normaliza a mayúsculas y sin espacios/guiones; null si no tiene ese formato.
+ */
+export function normalizePaperNcf(raw: string): string | null {
+  const v = raw.replace(/[\s-]/g, "").toUpperCase();
+  return /^B\d{10}$/.test(v) || /^[AP]\d{18}$/.test(v) ? v : null;
+}
+
+/** NCF serie B de crédito fiscal (B01) o consumo (B02): los únicos que un E31/E32 reemplaza tras una contingencia. */
+export const contingencyTypeOf = (ncf: string): "E31" | "E32" | null => (ncf.startsWith("B01") ? "E31" : ncf.startsWith("B02") ? "E32" : null);
 export const isModificationCode = (v: unknown): v is ModificationCode =>
   typeof v === "number" && v in MODIFICATION_CODES;
 

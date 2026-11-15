@@ -54,6 +54,8 @@ const CASES: [string, EcfInput][] = [
   ["E33 nota de débito", sample("E33", { buyer: RNC_BUYER, payments: undefined, reference: { ...ORIGINAL, code: 3, reason: "Corrige montos" } })],
   ["E34 que anula", sample("E34", { buyer: RNC_BUYER, payments: undefined, reference: { ...ORIGINAL, code: 1, reason: "Anulación" } })],
   ["E34 que solo corrige texto (código 2, montos en cero)", sample("E34", { buyer: RNC_BUYER, payments: undefined, lines: [{ name: "Corrige la dirección", quantity: toMilli("1"), unitPrice: 0n, tax: "EXENTO" }], reference: { ...ORIGINAL, code: 2, reason: "Corrige la dirección del cliente" } })],
+  ["E34 sobre un NCF de papel (serie B)", sample("E34", { buyer: RNC_BUYER, payments: undefined, reference: { encf: "B0100000050", issuedAt: new Date("2026-02-01T16:00:00Z"), code: 3, reason: "Devolución" } })],
+  ["E31 que reemplaza un B01 de contingencia (código 4)", sample("E31", { buyer: RNC_BUYER, reference: { encf: "B0100000077", issuedAt: new Date("2026-03-09T16:00:00Z"), code: 4, reason: "Contingencia" } })],
   ["E34 parcial de una factura de consumo", sample("E34", { payments: undefined, reference: { encf: "E320000000005", issuedAt: new Date("2026-01-01T15:00:00Z"), code: 3, reason: "Devolución" } })],
 ];
 

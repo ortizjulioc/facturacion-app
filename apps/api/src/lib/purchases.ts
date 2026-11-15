@@ -20,6 +20,8 @@ import {
 import { Prisma } from "@facturacion/db";
 import { auditRow } from "./audit";
 import { allocateEncf } from "./encf";
+import { signPurchaseData, type Signature } from "./signing";
+import type { Env } from "../env";
 import { moveStock } from "./stock";
 import { isoDate, money, optionalText, quantity } from "./schemas";
 import type { TenantTx } from "../types";
@@ -290,10 +292,11 @@ export async function buildPurchaseDraft(
 
 // ───────────── Salida ─────────────
 
-export type PurchaseFull = Prisma.PurchaseGetPayload<{ include: { lines: true } }>;
+export type PurchaseFull = Prisma.PurchaseGetPayload<{ include: { lines: true; fiscalSubmission: true } }>;
 
 export const FULL = {
   lines: { orderBy: { lineNumber: "asc" } },
+  fiscalSubmission: true,
 } satisfies Prisma.PurchaseInclude;
 
 const m = (v: bigint) => fromCents(v);
@@ -327,6 +330,17 @@ export const purchaseDto = (p: PurchaseFull) => ({
   itbisToCost: m(p.itbisToCost),
   itbisProportional: m(p.itbisProportional),
   notes: p.notes,
+  /** E41/E43: firma del comprobante (null si no está firmado) y su envío a la DGII. */
+  ecf: p.securityCode && p.signedAt ? { securityCode: p.securityCode, signedAt: p.signedAt } : null,
+  fiscal: p.fiscalSubmission
+    ? {
+        state: p.fiscalSubmission.state,
+        trackId: p.fiscalSubmission.trackId,
+        dgiiStatus: p.fiscalSubmission.dgiiStatus,
+        error: p.fiscalSubmission.lastError,
+        messages: ((p.fiscalSubmission.messages ?? []) as { code: string; text: string }[]).map((x) => x.text),
+      }
+    : null,
   totals: {
     discount: m(p.totalDiscount),
     subtotal: m(p.subtotal),
@@ -412,7 +426,7 @@ async function applyPurchaseStock(tx: TenantTx, purchase: PurchaseFull, userId: 
  * Registra una compra en borrador: asigna el e-NCF (E41/E43), da entrada al inventario y la congela. La usan el botón
  * «Registrar» de una compra y el registro de un e-CF recibido como compra.
  */
-export async function postPurchase(tx: TenantTx, organizationId: string, id: string, userId: string): Promise<PurchaseFull> {
+export async function postPurchase(tx: TenantTx, organizationId: string, id: string, userId: string, env: Env): Promise<PurchaseFull> {
   const draft = await tx.purchase.findFirst({ where: { id }, include: FULL });
   if (!draft) throw notFound();
   if (draft.status !== "DRAFT") throw new HTTPException(409, { message: "Esta compra ya está registrada" });
@@ -432,6 +446,8 @@ export async function postPurchase(tx: TenantTx, organizationId: string, id: str
   }
 
   let ncf = draft.ncf;
+  let signature: Signature | null = null;
+  let sendToDgii = false;
   if (draft.kind !== "SUPPLIER_INVOICE") {
     if (draft.kind === "E41" && !supplier.supplierDocNumber) {
       throw unprocessable("El comprobante de compras exige que el proveedor tenga cédula o RNC");
@@ -439,16 +455,23 @@ export async function postPurchase(tx: TenantTx, organizationId: string, id: str
     const profile = await tx.companyProfile.findFirst();
     if (!profile) throw unprocessable("Registra los datos fiscales de la empresa antes de emitir comprobantes");
     ncf = await allocateEncf(tx, draft.kind, null);
+    // El E41/E43 es un e-CF que emite la empresa: se firma al registrar y, con envío automático, entra a la cola.
+    signature = await signPurchaseData(tx, env, organizationId, { ...draft, ncf, ...supplier }, profile);
+    if (!signature && profile.environment === "PROD") {
+      throw unprocessable("En producción no se emite sin el certificado digital: súbelo en Configuración fiscal");
+    }
+    sendToDgii = profile.sendToDgii && signature !== null;
   }
 
   const posted = await tx.purchase.update({
     where: { id },
-    data: { status: "POSTED", postedAt: new Date(), ncf, ...supplier },
+    data: { status: "POSTED", postedAt: new Date(), ncf, ...supplier, ...signature },
     include: FULL,
   });
   if (draft.kind !== "E43") await applyPurchaseStock(tx, posted, userId);
+  if (sendToDgii) await tx.fiscalSubmission.create({ data: { organizationId, purchaseId: id, kind: "ECF" } });
   await tx.auditLog.create({
     data: auditRow({ organizationId, userId }, "purchase.post", "purchase", id, { kind: posted.kind, ncf, total: fromCents(posted.total) }),
   });
-  return posted;
+  return sendToDgii ? tx.purchase.findFirstOrThrow({ where: { id }, include: FULL }) : posted;
 }

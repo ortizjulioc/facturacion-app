@@ -86,8 +86,8 @@ Llevan semanas y no dependen del código:
 ## 6. Fase D — Contingencia completa 🧑‍💻
 
 1. ✔️ (2026-11-11: leyenda en el ticket térmico, en la vista de la caja y en el panel; alerta de atrasados en el Resumen; `IndicadorEnvioDiferido` sin evaluar) **Sin conexión** (lo que ya hace la caja): imprimir la leyenda de 72 h en el ticket y en el panel; **alerta** si algo emitido lleva cerca de 72 h sin enviarse (caja y nube); evaluar `IndicadorEnvioDiferido` (solo para autorizados; confirmar en TesteCF).
-2. **Imposibilidad técnica**: registro de entrada/salida de contingencia en el sistema (tú la declaras en la OFV), secuencias **serie B** en papel (máx. 15 días), y al salir **reemplazo** de cada B por un e-CF con código de modificación 4, enviado **solo a la DGII**, en un plazo de **30 días**. Requiere notas/e-CF que referencien NCF B.
-3. Notas de crédito sobre **NCF no electrónicos** (B/A/P), útiles también para la migración de clientes que vienen del papel.
+2. ✔️ (2026-11-12, en el sistema: el E31/E32 que reemplaza un B01/B02 con código 4, enviado solo a la DGII; la entrada y salida de contingencia se declaran en la Oficina Virtual) **Imposibilidad técnica**: registro de entrada/salida de contingencia en el sistema (tú la declaras en la OFV), secuencias **serie B** en papel (máx. 15 días), y al salir **reemplazo** de cada B por un e-CF con código de modificación 4, enviado **solo a la DGII**, en un plazo de **30 días**. Requiere notas/e-CF que referencien NCF B.
+3. ✔️ (2026-11-12: E33/E34 con «NCF en papel que modifica» y su fecha) Notas de crédito sobre **NCF no electrónicos** (B/A/P), útiles también para la migración de clientes que vienen del papel.
 
 ---
 
@@ -113,7 +113,7 @@ Llevan semanas y no dependen del código:
 
 ## 8. Decisiones pendientes
 
-1. **Modelo**: emisor con software propio (cada cliente pasa todas las pruebas) vs **Proveedor de Servicios de FE certificado** (cada cliente solo hace simulación). Recomendación: certificar una empresa primero, luego evaluar ser proveedor (tiene su propia norma y requisitos; no está en esta documentación).
+1. ✔️ **Decidido (2026-11-12)**: proveedor externo, persona física, sin certificarse como proveedor; cada cliente se certifica como emisor con «software adquirido a un proveedor externo» y firma con su propio certificado (la DGII solo exige que el certificado sea de un delegado del RNC emisor). Opciones que se evaluaron: emisor con software propio (cada cliente pasa todas las pruebas) vs **Proveedor de Servicios de FE certificado** (cada cliente solo hace simulación). Recomendación: certificar una empresa primero, luego evaluar ser proveedor (tiene su propia norma y requisitos; no está en esta documentación).
 2. **Cómo exponer los servicios** durante la certificación: túnel (recomendado, respeta la regla de no desplegar) o despliegue temporal.
 3. **Alcance de tipos**: E41 (compras a informales) y E43 (gastos menores) son útiles para un comercio y ya tienen secuencias; E44/E45 solo si vendes a regímenes especiales o al gobierno; E46/E47 poco probables. Confirmar qué exige el set de pruebas para tu caso.
 4. **Facturas en USD** (`OtraMoneda`): hoy no se firman ni se envían.
@@ -122,9 +122,9 @@ Llevan semanas y no dependen del código:
 
 ## 9. Después de certificar (no bloquea)
 
-- **E41**: proveedor como «comprador» (cédula), retenciones de ITBIS/ISR por línea y totales, `IndicadorBienoServicio` (hay que guardar si la línea es servicio), sin `TipoIngresos`, con vencimiento de secuencia.
-- **E43**: todo exento (`IndicadorFacturacion = 4`), sin comprador, sin ITBIS ni formas de pago, con vencimiento de secuencia.
-- `buildEcf` necesita **reglas por tipo** (hoy arma igual del 31 al 34).
+- ✔️ (2026-11-12) **E41**: proveedor como «comprador» (cédula), retenciones de ITBIS/ISR por línea y totales, `IndicadorBienoServicio` (hay que guardar si la línea es servicio), sin `TipoIngresos`, con vencimiento de secuencia.
+- ✔️ (2026-11-12) **E43**: todo exento (`IndicadorFacturacion = 4`), sin comprador, sin ITBIS ni formas de pago, con vencimiento de secuencia.
+- ✔️ Se arman con el armado genérico guiado por el XSD (`packages/ecf/src/purchases.ts`): se firman al registrar la compra y van por la misma cola de la DGII (`fiscal_submission.purchaseId`).
 - Otra moneda, bonos de regalo (`MontoNoFacturable`, `FormaPago 5`), anular con ANECF un e-CF firmado y no enviado, consulta pública del e-CF, conservación por 10 años, validación de la cadena de confianza de certificados recibidos.
 
 ---
