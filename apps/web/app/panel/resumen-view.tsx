@@ -174,7 +174,7 @@ type FiscalQueue = {
 
 /** Enlace a la factura o, si es un E41/E43, a la compra. */
 const hrefOf = (r: { documentId: string | null; purchaseId: string | null }) =>
-  r.documentId ? `/panel/facturas/${r.documentId}` : `/panel/compras/${r.purchaseId}`;
+  r.documentId ? `/panel/facturas/${r.documentId}` : r.purchaseId ? `/panel/compras/${r.purchaseId}` : "/panel/api";
 
 /** Envíos a la DGII que necesitan atención: rechazados (sustituirlos), fallidos (revisar y reintentar) y atrasados. */
 function FiscalAlerts({ queue }: { queue: FiscalQueue }) {

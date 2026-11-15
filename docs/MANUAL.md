@@ -426,6 +426,17 @@ Ver §2.8.
 
 ---
 
+### 3.15 API de emisión (`/panel/api`, solo administradores)
+
+Otro producto: para clientes que **ya tienen su propio sistema** (un ERP, una tienda en línea) y solo quieren emitir e-CF. Su sistema manda los campos del comprobante por la API y la plataforma arma el XML, lo firma con el certificado de la empresa, lo envía a la DGII y avisa la respuesta. La guía para su programador es [API-ECF.md](API-ECF.md).
+
+1. La empresa necesita, como siempre, datos fiscales, certificado y (si la API asignará los números) secuencias.
+2. «Nueva llave» → nombre (p. ej. «ERP de la tienda») → «Crear llave». La llave se muestra **una sola vez** («Copiar»): entrégasela al programador por un medio seguro. «Revocar» la desactiva al instante.
+3. «Webhook (avisos de la DGII)»: la dirección https del sistema del cliente → «Guardar webhook». Se genera un **secreto** con el que se firma cada aviso; «Renovar secreto» lo cambia (avísale al programador).
+4. «Emitido por la API»: lo que el sistema del cliente emitió, con su estado en la DGII. Los problemas aparecen también en el Resumen → «Envíos a la DGII».
+
+La API no se puede usar para emitir a nombre de otro RNC: solo el de la empresa dueña de la llave.
+
 ## 4. La caja (punto de venta Electron)
 
 ### 4.1 Configurar una caja nueva

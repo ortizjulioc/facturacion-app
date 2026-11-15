@@ -111,7 +111,7 @@ export async function loadSigner(tx: TenantTx, env: Env, organizationId: string)
 // ───────────── Del comprobante al e-CF ─────────────
 
 /** Vencimiento de la secuencia a la que pertenece el número (AAAA-MM-DD). */
-async function sequenceExpiry(tx: TenantTx, encf: string): Promise<string | null> {
+export async function sequenceExpiry(tx: TenantTx, encf: string): Promise<string | null> {
   const parsed = parseEncf(encf);
   if (!parsed) return null;
   const seq = await tx.sequence.findFirst({

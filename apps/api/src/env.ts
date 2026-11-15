@@ -26,6 +26,8 @@ const schema = z.object({
   TRUST_PROXY: z.enum(["true", "false"]).default("false"),
   /** Límite de uso de los servicios públicos /fe: pedidos por minuto, por dirección y por empresa destinataria. */
   FE_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(60),
+  /** Peticiones por minuto que admite cada llave de la API de emisión. */
+  ECF_API_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(120),
   FE_RATE_LIMIT_PER_RNC_PER_MINUTE: z.coerce.number().int().min(1).default(300),
   /** Pedidos por minuto y dirección a la autenticación (semillas y tokens). */
   FE_AUTH_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(20),

@@ -15,12 +15,14 @@ export const fiscal = new Hono<AppEnv>()
     const doc = { select: { encf: true, type: true, issuedAt: true } } as const;
     // Las compras (E41/E43) que emite la empresa también pasan por la cola.
     const purchase = { select: { ncf: true, kind: true, postedAt: true } } as const;
-    const target = (r: { documentId: string | null; purchaseId: string | null; document: { encf: string | null; type: string; issuedAt: Date | null } | null; purchase: { ncf: string | null; kind: string; postedAt: Date | null } | null }) => ({
+    const apiDocument = { select: { encf: true, type: true, createdAt: true } } as const;
+    const target = (r: { documentId: string | null; purchaseId: string | null; document: { encf: string | null; type: string; issuedAt: Date | null } | null; purchase: { ncf: string | null; kind: string; postedAt: Date | null } | null; apiDocument: { encf: string; type: string; createdAt: Date } | null }) => ({
       documentId: r.documentId,
       purchaseId: r.purchaseId,
-      encf: r.document?.encf ?? r.purchase?.ncf ?? null,
-      type: r.document?.type ?? r.purchase?.kind ?? "",
-      issuedAt: r.document?.issuedAt ?? r.purchase?.postedAt ?? null,
+      encf: r.document?.encf ?? r.purchase?.ncf ?? r.apiDocument?.encf ?? null,
+      type: r.document?.type ?? r.purchase?.kind ?? (r.apiDocument ? `E${r.apiDocument.type}` : ""),
+      issuedAt: r.document?.issuedAt ?? r.purchase?.postedAt ?? r.apiDocument?.createdAt ?? null,
+      viaApi: r.apiDocument !== null,
     });
     const [counts, failed, rejected, overdue] = await Promise.all([
       db.fiscalSubmission.groupBy({ by: ["state"], _count: { _all: true } }),
@@ -28,24 +30,24 @@ export const fiscal = new Hono<AppEnv>()
         where: { state: "FAILED" },
         orderBy: { updatedAt: "desc" },
         take: 50,
-        select: { documentId: true, purchaseId: true, lastError: true, attempts: true, updatedAt: true, document: doc, purchase },
+        select: { documentId: true, purchaseId: true, lastError: true, attempts: true, updatedAt: true, document: doc, purchase, apiDocument },
       }),
       // Rechazados por la DGII: hay que sustituirlos por otro comprobante.
       db.fiscalSubmission.findMany({
-        where: { state: "DONE", OR: [{ document: { status: "REJECTED" } }, { purchaseId: { not: null }, dgiiCode: 2 }] },
+        where: { state: "DONE", OR: [{ document: { status: "REJECTED" } }, { apiDocument: { status: "REJECTED" } }, { purchaseId: { not: null }, dgiiCode: 2 }] },
         orderBy: { finishedAt: "desc" },
         take: 50,
-        select: { documentId: true, purchaseId: true, lastError: true, messages: true, sequenceUsed: true, finishedAt: true, document: doc, purchase },
+        select: { documentId: true, purchaseId: true, lastError: true, messages: true, sequenceUsed: true, finishedAt: true, document: doc, purchase, apiDocument },
       }),
       // Sin respuesta definitiva cerca del plazo de 72 horas, o muchos intentos sin poder enviar (DGII caída, sin red…).
       db.fiscalSubmission.findMany({
         where: {
           state: { in: ["PENDING", "SENT"] },
-          OR: [{ document: { issuedAt: { lt: overdueSince } } }, { purchase: { postedAt: { lt: overdueSince } } }, { attempts: { gte: MAX_SEND_ATTEMPTS } }],
+          OR: [{ document: { issuedAt: { lt: overdueSince } } }, { purchase: { postedAt: { lt: overdueSince } } }, { apiDocument: { createdAt: { lt: overdueSince } } }, { attempts: { gte: MAX_SEND_ATTEMPTS } }],
         },
         orderBy: { createdAt: "asc" },
         take: 50,
-        select: { documentId: true, purchaseId: true, state: true, lastError: true, attempts: true, document: doc, purchase },
+        select: { documentId: true, purchaseId: true, state: true, lastError: true, attempts: true, document: doc, purchase, apiDocument },
       }),
     ]);
     const byState = { PENDING: 0, SENT: 0, DONE: 0, FAILED: 0 };

@@ -21,6 +21,7 @@ const NAV: { href: string; label: string; adminOnly?: boolean }[] = [
   { href: "/panel/clientes", label: "Clientes" },
   { href: "/panel/sucursales", label: "Sucursales y cajas" },
   { href: "/panel/fiscal", label: "Configuración fiscal" },
+  { href: "/panel/api", label: "API de emisión", adminOnly: true },
   { href: "/panel/equipo", label: "Equipo" },
 ];
 

@@ -7,6 +7,7 @@ import { createLogger } from "./logger";
 import { processDue } from "./lib/fiscal";
 import { processApprovals } from "./lib/receiver";
 import { processDeliveries } from "./lib/delivery";
+import { processApiEvents } from "./lib/api-events";
 
 const env = loadEnv();
 const logger = createLogger(env);
@@ -28,6 +29,7 @@ if (env.FISCAL_WORKER === "true") {
     processDue({ env, prisma, logger })
       .then(() => processApprovals({ env, prisma, logger }))
       .then(() => processDeliveries({ env, prisma, logger }))
+      .then(() => processApiEvents({ env, prisma, logger }))
       .catch((err) => logger.error({ err }, "trabajador fiscal"))
       .finally(() => (running = false));
   }, 5_000);

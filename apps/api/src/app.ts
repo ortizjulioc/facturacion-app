@@ -26,6 +26,8 @@ import { purchaseReports } from "./routes/reports-purchases";
 import { sequences } from "./routes/sequences";
 import { certification } from "./routes/certification";
 import { rnc } from "./routes/rnc";
+import { ecfApi } from "./routes/ecf-api";
+import { apiAdmin } from "./routes/api-admin";
 import { suppliers } from "./routes/suppliers";
 import { terminals } from "./routes/terminals";
 import { createUpdates } from "./routes/updates";
@@ -86,6 +88,8 @@ export function createApp(deps: Deps) {
         activeOrganizationId: session.session.activeOrganizationId ?? null,
       });
     })
+    // API de emisión para sistemas de terceros: se autentica con llave, no con sesión (ver routes/ecf-api.ts).
+    .route("/ecf-api/v1", ecfApi)
     .use("/v1/*", async (c, next) => {
       // /v1/me es la única ruta que no exige empresa activa.
       if (c.req.path === "/v1/me") return next();
@@ -102,6 +106,7 @@ export function createApp(deps: Deps) {
     .route("/v1/fiscal", fiscal)
     .route("/v1/certification", certification)
     .route("/v1/rnc", rnc)
+    .route("/v1/api", apiAdmin)
     .route("/v1/received", received)
     .route("/v1/reports", reports)
     .route("/v1/reports", purchaseReports)

@@ -215,6 +215,35 @@ describe.skipIf(!process.env.DATABASE_URL)("RLS multiempresa", () => {
       expect(seen).toBe(1);
     });
 
+    it("la API de emisión: llaves, comprobantes, aviso y eventos aislados por empresa; lo emitido no se modifica", async () => {
+      const asA = withTenant(prisma, orgA);
+      const asB = withTenant(prisma, orgB);
+      const hash = `h-${Date.now()}`;
+      const key = await asA.apiKey.create({ data: { organizationId: orgA, name: "ERP", prefix: "fe_test_ab", hash, createdById: "u" } });
+      const doc = await asA.apiDocument.create({
+        data: { organizationId: orgA, type: "31", encf: `E31${String(Date.now()).slice(-10)}`, total: 100n, fields: {}, ecfXml: "<ECF/>", securityCode: "abcdef", signedAt: new Date(), apiKeyId: key.id },
+      });
+      await asA.apiWebhook.create({ data: { organizationId: orgA, url: "https://erp.example/avisos", secret: "s" } });
+      await asA.apiEvent.create({ data: { organizationId: orgA, apiDocumentId: doc.id, type: "documento.aceptado", payload: {} } });
+      for (const model of ["apiKey", "apiDocument", "apiWebhook", "apiEvent"] as const) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        expect(await (asA[model] as any).count(), `${model} visible para su dueño`).toBeGreaterThan(0);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        expect(await (asB[model] as any).count(), `${model} oculto para otra empresa`).toBe(0);
+      }
+      // La autenticación encuentra la llave por su resumen sin conocer la empresa; nadie más puede.
+      const found = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.system', 'api-auth', TRUE)`;
+        return tx.apiKey.findUnique({ where: { hash } });
+      });
+      expect(found?.organizationId).toBe(orgA);
+      expect(await prisma.apiKey.findUnique({ where: { hash } })).toBeNull();
+      // Solo cambia el estado fiscal; el XML y los datos quedan congelados.
+      await expect(asA.apiDocument.update({ where: { id: doc.id }, data: { status: "ACCEPTED" } })).resolves.toMatchObject({ status: "ACCEPTED" });
+      await expect(asA.apiDocument.update({ where: { id: doc.id }, data: { ecfXml: "<otro/>" } })).rejects.toThrow(/no se puede modificar/);
+      await expect(asA.apiDocument.delete({ where: { id: doc.id } })).rejects.toThrow(/no se puede borrar/);
+    });
+
     it("un borrador se puede editar y eliminar", async () => {
       const doc = await draftDoc(orgA);
       const asA = withTenant(prisma, orgA);

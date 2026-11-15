@@ -21,6 +21,8 @@ export type AppEnv = {
     user: Auth["$Infer"]["Session"]["user"];
     organizationId: string;
     role: string;
+    /** Llave con la que entró una petición de la API de emisión (solo en /ecf-api). */
+    apiKeyId?: string;
     /** Cliente atado al tenant: cada operación suelta es su propia transacción. */
     db: ReturnType<typeof withTenant>;
     /** Varias operaciones atómicas bajo el mismo tenant (p. ej. crear + bitácora). */

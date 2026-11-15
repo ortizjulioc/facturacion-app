@@ -110,6 +110,10 @@ model Organization {
   certificate        CompanyCertificate?
   fiscalSubmissions  FiscalSubmission[]
   ecfDeliveries      EcfDelivery[]
+  apiKeys            ApiKey[]
+  apiDocuments       ApiDocument[]
+  apiWebhook         ApiWebhook?
+  apiEvents          ApiEvent[]
   receivedDocuments  ReceivedDocument[]
   sequenceAnnulments SequenceAnnulment[]
   issuedApprovals    IssuedApproval[]
@@ -1042,6 +1046,8 @@ model FiscalSubmission {
   /// El comprobante de venta que se envía, o la compra (E41/E43) que emitió la empresa: exactamente uno de los dos.
   documentId     String?      @unique @db.Uuid
   purchaseId     String?      @unique @db.Uuid
+  /// Comprobante emitido por la API de emisión (sistemas de terceros).
+  apiDocumentId  String?      @unique @db.Uuid
   kind           FiscalKind   @default(ECF)
   state          FiscalState  @default(PENDING)
   trackId        String?
@@ -1066,6 +1072,7 @@ model FiscalSubmission {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   document       Document?    @relation(fields: [documentId], references: [id], onDelete: Cascade)
   purchase       Purchase?    @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  apiDocument    ApiDocument? @relation(fields: [apiDocumentId], references: [id], onDelete: Cascade)
 
   @@index([state, nextAttemptAt])
   @@index([organizationId, state])
@@ -1203,4 +1210,104 @@ model RncRegistry {
   updatedAt DateTime @updatedAt
 
   @@map("rnc_registry")
+}
+
+// ───────────── API de emisión (para sistemas de terceros) ─────────────
+
+/// Llave de acceso a la API de emisión. Se guarda solo el resumen SHA-256 del secreto; el prefijo (visible) sirve para
+/// reconocerla en el panel. Revocada = deja de funcionar al instante.
+model ApiKey {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  organizationId String
+  name           String
+  /// Primeros caracteres de la llave («fe_test_ab12…»), para reconocerla.
+  prefix         String
+  /// SHA-256 (hex) de la llave completa.
+  hash           String        @unique
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  createdById    String
+  createdAt      DateTime      @default(now())
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  documents      ApiDocument[]
+
+  @@index([organizationId])
+  @@map("api_key")
+}
+
+/// e-CF emitido por la API: llega campo por campo (nombres de la DGII), se firma con el certificado de la empresa y se
+/// envía por la misma cola. Se conserva (la DGII exige guardar los e-CF 10 años) y no se modifica.
+model ApiDocument {
+  id               String            @id @default(uuid(7)) @db.Uuid
+  organizationId   String
+  /// Tipo de e-CF de la DGII: "31" … "47".
+  type             String
+  encf             String
+  status           DocumentStatus    @default(ISSUED)
+  /// Comprador (RNC/cédula) y total en centavos, para buscar y para decidir si va como resumen (RFCE).
+  buyerRnc         String?
+  total            BigInt
+  /// Los campos tal como llegaron (con el e-NCF asignado, si lo asignó la API).
+  fields           Json
+  ecfXml           String
+  securityCode     String
+  signedAt         DateTime
+  /// Clave de idempotencia que mandó el cliente: el mismo pedido repetido devuelve el mismo comprobante.
+  idempotencyKey   String?
+  apiKeyId         String?           @db.Uuid
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  apiKey           ApiKey?           @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+  fiscalSubmission FiscalSubmission?
+  events           ApiEvent[]
+
+  @@unique([organizationId, encf])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, createdAt])
+  @@map("api_document")
+}
+
+/// Aviso (webhook) de la empresa: a esta dirección se le notifica cada cambio de estado de sus comprobantes de la API.
+model ApiWebhook {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  organizationId String       @unique
+  url            String
+  /// Secreto con el que se firma cada aviso (HMAC-SHA256 en la cabecera X-Firma).
+  secret         String
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("api_webhook")
+}
+
+enum ApiEventState {
+  PENDING
+  DELIVERED
+  FAILED
+}
+
+/// Aviso pendiente de entregar al sistema del cliente (cola con reintentos).
+model ApiEvent {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  organizationId String
+  apiDocumentId  String        @db.Uuid
+  /// «documento.aceptado», «documento.rechazado»…
+  type           String
+  payload        Json
+  state          ApiEventState @default(PENDING)
+  attempts       Int           @default(0)
+  nextAttemptAt  DateTime      @default(now())
+  lockedUntil    DateTime?
+  lastError      String?
+  deliveredAt    DateTime?
+  createdAt      DateTime      @default(now())
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  apiDocument    ApiDocument   @relation(fields: [apiDocumentId], references: [id], onDelete: Cascade)
+
+  @@index([state, nextAttemptAt])
+  @@index([organizationId, createdAt])
+  @@map("api_event")
 }

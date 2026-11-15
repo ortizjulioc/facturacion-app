@@ -1,9 +1,12 @@
 import { Prisma, tenantTransaction, type DbClient } from "@facturacion/db";
 import {
+  buildSummaryFromFields,
   DgiiClient,
   FiscalError,
   isFiscallyValid,
+  signRfce,
   type EcfCertificate,
+  type FieldObject,
   type EcfEnvironment,
   type FetchLike,
   type FiscalProvider,
@@ -120,12 +123,19 @@ type Outcome = "sent" | "accepted" | "rejected" | "retried" | "failed";
 
 async function processOne(deps: FiscalDeps, organizationId: string, id: string, now: Date, forced = false): Promise<Outcome> {
   const loaded = await tenantTransaction(deps.prisma, organizationId, async (tx) => {
-    const sub = await tx.fiscalSubmission.findFirst({ where: { id }, include: { document: true, purchase: true } });
+    const sub = await tx.fiscalSubmission.findFirst({ where: { id }, include: { document: true, purchase: true, apiDocument: true } });
     const profile = await tx.companyProfile.findFirst();
     const cert = sub ? await loadSigner(tx, deps.env, organizationId) : null;
     // El resumen (RFCE) se arma y firma al enviarlo, a partir del comprobante ya firmado.
     let summary: { xml?: string; error?: string } = {};
-    if (sub?.kind === "RFCE" && sub.documentId && sub.state === "PENDING" && profile && cert) {
+    if (sub?.kind === "RFCE" && sub.apiDocument && sub.state === "PENDING" && cert) {
+      // Comprobante de la API: el resumen sale de sus mismos campos, con el código de seguridad de su firma.
+      try {
+        summary = { xml: signRfce(buildSummaryFromFields(sub.apiDocument.fields as FieldObject, sub.apiDocument.securityCode), cert) };
+      } catch (e) {
+        summary = { error: e instanceof Error ? e.message : "No se pudo armar el resumen" };
+      }
+    } else if (sub?.kind === "RFCE" && sub.documentId && sub.state === "PENDING" && profile && cert) {
       try {
         const doc = await tx.document.findFirstOrThrow({ where: { id: sub.documentId }, include: FULL });
         summary = { xml: await buildSummaryXml(tx, doc, profile, cert) };
@@ -140,18 +150,20 @@ async function processOne(deps: FiscalDeps, organizationId: string, id: string, 
   // Lo que se envía: un comprobante de venta o una compra (E41/E43) que emitió la empresa.
   const target = sub.document
     ? { encf: sub.document.encf, ecfXml: sub.document.ecfXml, securityCode: sub.document.securityCode, block: fiscalBlock(sub.document) }
+    : sub.apiDocument
+      ? { encf: sub.apiDocument.encf, ecfXml: sub.apiDocument.ecfXml, securityCode: sub.apiDocument.securityCode, block: null }
     : sub.purchase
       ? { encf: sub.purchase.ncf, ecfXml: sub.purchase.ecfXml, securityCode: sub.purchase.securityCode, block: sub.purchase.ecfXml ? null : "La compra no está firmada: sube el certificado digital" }
       : null;
   if (!target) return "retried";
   // Se aplazó después de reservarla (otro envío de la empresa la puso en pausa en esta misma tanda): se respeta.
   if (!forced && sub.nextAttemptAt.getTime() > now.getTime()) {
-    await save(deps, organizationId, sub.id, sub.documentId, { lockedUntil: null }, null);
+    await save(deps, organizationId, sub.id, sub, { lockedUntil: null }, null);
     return "retried";
   }
 
   const fail = (message: string, outcome: Outcome = "failed") =>
-    save(deps, organizationId, sub.id, sub.documentId, { state: "FAILED", lastError: message, lockedUntil: null, finishedAt: now, attempts: sub.attempts + 1 }, null).then(() => outcome);
+    save(deps, organizationId, sub.id, sub, { state: "FAILED", lastError: message, lockedUntil: null, finishedAt: now, attempts: sub.attempts + 1 }, null).then(() => outcome);
 
   if (!profile) return fail("Faltan los datos fiscales de la empresa");
   if (!cert) return fail("La empresa no tiene un certificado digital cargado");
@@ -173,7 +185,7 @@ async function processOne(deps: FiscalDeps, organizationId: string, id: string, 
           ? await provider.submitSummary({ xml: summary.xml!, rnc: profile.rnc, encf: target.encf! })
           : await provider.summaryResult(profile.rnc, target.encf!, target.securityCode!);
       if (sub.state === "PENDING" && (result.status === "IN_PROCESS" || result.status === "NOT_FOUND")) {
-        await save(deps, organizationId, sub.id, sub.documentId, {
+        await save(deps, organizationId, sub.id, sub, {
           state: "SENT", attempts: 0, sentAt: now, lastError: null, lockedUntil: null, dgiiCode: result.code, dgiiStatus: result.statusText || result.status,
           nextAttemptAt: later(now, POLL_BACKOFF_SECONDS[0]!),
         }, "SENT");
@@ -186,13 +198,13 @@ async function processOne(deps: FiscalDeps, organizationId: string, id: string, 
       // el mismo e-NCF (Estándares de Comportamiento §4; reenviar genera TrackIds duplicados).
       const known = sub.attempts > 0 ? await receivedTrackId(provider, profile.rnc, target.encf!) : null;
       if (known) {
-        await save(deps, organizationId, sub.id, sub.documentId, {
+        await save(deps, organizationId, sub.id, sub, {
           state: "SENT", trackId: known, attempts: 0, sentAt: now, lastError: null, lockedUntil: null, nextAttemptAt: now,
         }, "SENT");
         return "sent";
       }
       const { trackId } = await provider.submit({ xml: target.ecfXml!, rnc: profile.rnc, encf: target.encf! });
-      await save(deps, organizationId, sub.id, sub.documentId, {
+      await save(deps, organizationId, sub.id, sub, {
         state: "SENT", trackId, attempts: 0, sentAt: now, lastError: null, lockedUntil: null, nextAttemptAt: later(now, POLL_BACKOFF_SECONDS[0]!),
       }, "SENT");
       return "sent";
@@ -208,7 +220,7 @@ async function processOne(deps: FiscalDeps, organizationId: string, id: string, 
       // abandona; se sigue intentando con la espera máxima, y la empresa entera espera para no insistir en paralelo.
       if (polling && attempts >= MAX_POLL_ATTEMPTS) return fail(`Se agotaron las consultas: ${e.message}`);
       const next = later(now, wait(polling ? POLL_BACKOFF_SECONDS : SEND_BACKOFF_SECONDS, attempts));
-      await save(deps, organizationId, sub.id, sub.documentId, { attempts, lastError: e.message, lockedUntil: null, nextAttemptAt: next }, null);
+      await save(deps, organizationId, sub.id, sub, { attempts, lastError: e.message, lockedUntil: null, nextAttemptAt: next }, null);
       if (!polling) await holdCompany(deps, organizationId, sub.id, next, null);
       return "retried";
     }
@@ -223,7 +235,7 @@ async function processOne(deps: FiscalDeps, organizationId: string, id: string, 
 async function recordResult(
   deps: FiscalDeps,
   organizationId: string,
-  sub: { id: string; documentId: string | null },
+  sub: { id: string; documentId: string | null; apiDocumentId: string | null },
   r: Pick<TrackResult, "status" | "code" | "statusText" | "messages" | "sequenceUsed"> & { receivedAt?: string | null },
   attempts: number,
   now: Date,
@@ -232,18 +244,18 @@ async function recordResult(
   if (r.status === "IN_PROCESS" || r.status === "NOT_FOUND") {
     // Un TrackId que la DGII no encuentra tras varias consultas es un problema, no una espera.
     if (r.status === "NOT_FOUND" && attempts >= 10) {
-      await save(deps, organizationId, sub.id, sub.documentId, { ...info, state: "FAILED", lastError: "La DGII no encuentra el TrackId del envío", lockedUntil: null, finishedAt: now, attempts }, null);
+      await save(deps, organizationId, sub.id, sub, { ...info, state: "FAILED", lastError: "La DGII no encuentra el TrackId del envío", lockedUntil: null, finishedAt: now, attempts }, null);
       return "failed";
     }
     if (attempts >= MAX_POLL_ATTEMPTS) {
-      await save(deps, organizationId, sub.id, sub.documentId, { ...info, state: "FAILED", lastError: "La DGII sigue sin dar el resultado de la validación", lockedUntil: null, finishedAt: now, attempts }, null);
+      await save(deps, organizationId, sub.id, sub, { ...info, state: "FAILED", lastError: "La DGII sigue sin dar el resultado de la validación", lockedUntil: null, finishedAt: now, attempts }, null);
       return "failed";
     }
-    await save(deps, organizationId, sub.id, sub.documentId, { ...info, attempts, lastError: null, lockedUntil: null, nextAttemptAt: later(now, wait(POLL_BACKOFF_SECONDS, attempts)) }, null);
+    await save(deps, organizationId, sub.id, sub, { ...info, attempts, lastError: null, lockedUntil: null, nextAttemptAt: later(now, wait(POLL_BACKOFF_SECONDS, attempts)) }, null);
     return "retried";
   }
   const docStatus = r.status === "ACCEPTED" ? "ACCEPTED" : r.status === "ACCEPTED_CONDITIONAL" ? "ACCEPTED_CONDITIONAL" : "REJECTED";
-  await save(deps, organizationId, sub.id, sub.documentId, { ...info, state: "DONE", attempts, lastError: null, lockedUntil: null, finishedAt: now }, docStatus);
+  await save(deps, organizationId, sub.id, sub, { ...info, state: "DONE", attempts, lastError: null, lockedUntil: null, finishedAt: now }, docStatus);
   if (!isFiscallyValid(r.status)) return "rejected";
   // Aceptado: si el comprador es contribuyente, toca entregarle el e-CF (lo hace el trabajador de entregas).
   const documentId = sub.documentId;
@@ -294,14 +306,30 @@ async function save(
   deps: FiscalDeps,
   organizationId: string,
   id: string,
-  /** El comprobante de venta (su estado fiscal sigue al envío); null en las compras, que solo guardan el envío. */
-  documentId: string | null,
+  /** El comprobante de venta o de la API (su estado fiscal sigue al envío); las compras solo guardan el envío. */
+  owner: { documentId: string | null; apiDocumentId: string | null },
   patch: SubmissionPatch,
   docStatus: "SENT" | "ACCEPTED" | "ACCEPTED_CONDITIONAL" | "REJECTED" | null,
 ) {
   await tenantTransaction(deps.prisma, organizationId, async (tx) => {
     await tx.fiscalSubmission.update({ where: { id }, data: patch });
-    if (docStatus && documentId) await tx.document.update({ where: { id: documentId }, data: { status: docStatus } });
+    if (docStatus && owner.documentId) await tx.document.update({ where: { id: owner.documentId }, data: { status: docStatus } });
+    if (docStatus && owner.apiDocumentId) {
+      const doc = await tx.apiDocument.update({ where: { id: owner.apiDocumentId }, data: { status: docStatus } });
+      // Respuesta final de la DGII: se avisa al sistema del cliente si configuró su webhook.
+      if (docStatus !== "SENT" && (await tx.apiWebhook.findFirst({ where: { active: true }, select: { id: true } }))) {
+        const estado = docStatus === "ACCEPTED" ? "aceptado" : docStatus === "ACCEPTED_CONDITIONAL" ? "aceptado_condicional" : "rechazado";
+        const messages = Array.isArray(patch.messages) ? (patch.messages as { code: string; text: string }[]) : [];
+        await tx.apiEvent.create({
+          data: {
+            organizationId: doc.organizationId,
+            apiDocumentId: doc.id,
+            type: `documento.${estado}`,
+            payload: { evento: `documento.${estado}`, encf: doc.encf, tipo: doc.type, estado, mensajes: messages.map((m) => ({ codigo: m.code, texto: m.text })) },
+          },
+        });
+      }
+    }
   });
 }
 

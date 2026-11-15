@@ -120,6 +120,10 @@ Llevan semanas y no dependen del código:
 
 ---
 
+## 8-bis. API de emisión para terceros (producto aparte) ✔️ 2026-11-15
+
+Mismo motor, superficie aparte: `/ecf-api/v1` con llaves por empresa (resumen SHA-256, revocables, límite por llave), emisión campo por campo con los nombres de la DGII (orden del XSD, firma, cola, RFCE automático, `Idempotency-Key`, asigna el e-NCF si no viene), consulta, XML firmado, reintento y avisos por webhook firmados con HMAC. Tablas `api_key`, `api_document` (congelada), `api_webhook`, `api_event` con RLS. Pantalla «API de emisión» en el panel y guía para programadores en [API-ECF.md](API-ECF.md). **Pendiente**: entrega al comprador electrónico y e-CF recibidos por la API; separar el despliegue (`api.` propio) cuando crezca.
+
 ## 9. Después de certificar (no bloquea)
 
 - ✔️ (2026-11-12) **E41**: proveedor como «comprador» (cédula), retenciones de ITBIS/ISR por línea y totales, `IndicadorBienoServicio` (hay que guardar si la línea es servicio), sin `TipoIngresos`, con vencimiento de secuencia.

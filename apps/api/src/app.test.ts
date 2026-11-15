@@ -6,7 +6,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createPrisma, withTenant } from "@facturacion/db";
 import { toCents, verifyPin } from "@facturacion/core";
 import { buildAcecf, buildArecf, buildEcf, fieldsFromXml, type FieldObject, loadCertificate, securityCodeOf, signEcf, signReply, signXml, verifyEcfSignature, type EcfCertificate } from "@facturacion/ecf";
-import { sample as sampleEcf, testP12 } from "@facturacion/ecf/testing";
+import { SELLER as SELLER_ECF, sample as sampleEcf, testP12 } from "@facturacion/ecf/testing";
 import setE47Json from "../../../packages/ecf/src/fixtures/set-prueba-e47.json";
 
 const setE47 = setE47Json as FieldObject & { Encabezado: FieldObject };
@@ -18,6 +18,7 @@ import { createLogger } from "./logger";
 import { MAX_SEND_ATTEMPTS, processDue } from "./lib/fiscal";
 import { processApprovals } from "./lib/receiver";
 import { processDeliveries } from "./lib/delivery";
+import { processApiEvents, signEvent } from "./lib/api-events";
 import { exchangeSeed, issueSeed, SeedStore, verifyToken } from "./lib/receiver-auth";
 import { open } from "./lib/secrets";
 
@@ -56,6 +57,8 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
     buyerReceived: [] as { url: string; name: string; xml: string }[],
     buyerReason: null as null | 1 | 2 | 3 | 4,
     buyerFails: [] as (() => Response)[],
+    /** Avisos (webhooks) que recibió el sistema del cliente (erp.example). */
+    webhooks: [] as { body: string; signature: string | null; event: string | null }[],
     dgiiApprovalFails: [] as (() => Response)[],
     /** Anulaciones de rangos de e-NCF recibidas, y cómo contestar la próxima (por omisión: anulado). */
     annulments: [] as { name: string; xml: string }[],
@@ -80,6 +83,7 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
       this.buyerReceived = [];
       this.buyerReason = null;
       this.buyerFails = [];
+      this.webhooks = [];
       this.dgiiApprovalFails = [];
       this.annulments = [];
       this.annulFails = [];
@@ -101,6 +105,12 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
       const url = new URL(input);
       const method = init?.method ?? "GET";
       const auth = new Headers(init?.headers).get("authorization");
+      // El sistema de un cliente de la API de emisión: recibe los avisos (webhooks).
+      if (url.host === "erp.example") {
+        const h = new Headers(init?.headers);
+        dgii.webhooks.push({ body: String(init?.body), signature: h.get("x-firma"), event: h.get("x-evento") });
+        return new Response("", { status: 204 });
+      }
       // El servicio de recepción de un comprador que también es contribuyente electrónico: responde su acuse firmado.
       if (url.host === "comprador.example") {
         const fail = dgii.buyerFails.shift();
@@ -5846,6 +5856,78 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
       expect(done.fiscal).toMatchObject({ state: "DONE", dgiiStatus: "Aceptado" });
       // No genera entrega a un comprador (es una compra) y no rompe la cola del Resumen.
       expect((await get("/v1/fiscal/queue", b.cookie)).status).toBe(200);
+    });
+
+    it("API de emisión: llave, emitir con y sin e-NCF, idempotencia, envío a la DGII, aviso firmado y revocación", async () => {
+      const b = await emisor("dgapi");
+      const seller = { ...SELLER_ECF, rnc: "101001577" };
+      const apiCall = (method: string, path: string, key: string | null, body?: Json, headers: Record<string, string> = {}) =>
+        app.request(`/ecf-api/v1${path}`, {
+          method,
+          headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(body ? { "content-type": "application/json" } : {}), ...headers },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        });
+
+      // Sin llave o con una inventada no entra.
+      expect((await apiCall("GET", "/documentos", null)).status).toBe(401);
+      expect((await apiCall("GET", "/documentos", "fe_test_inventadainventadainventada")).status).toBe(401);
+
+      // El administrador crea la llave en el panel: se muestra completa una sola vez.
+      const created = (await json(await post("/v1/api/keys", { name: "ERP del cliente" }, b.cookie))).data;
+      expect(created.key).toMatch(/^fe_test_/);
+      const keys = (await json(await get("/v1/api/keys", b.cookie))).data;
+      expect(JSON.stringify(keys)).not.toContain(created.key);
+      const key = created.key as string;
+
+      // Webhook para recibir las respuestas de la DGII.
+      const hook = (await json(await send("PUT", "/v1/api/webhook", { url: "https://erp.example/avisos" }, b.cookie))).data;
+      expect(hook.secret).toMatch(/^whsec_/);
+
+      // E31 sin e-NCF: la plataforma lo asigna de las secuencias de la empresa y completa el vencimiento.
+      const e31 = fieldsFromXml(buildEcf(sampleEcf("E31", { seller, buyer: { docType: "RNC", docNumber: "131246796", name: "Cliente SRL" } })).xml) as { ECF: FieldObject };
+      const idDoc = (e31.ECF.Encabezado as FieldObject).IdDoc as FieldObject;
+      delete idDoc.eNCF;
+      delete idDoc.FechaVencimientoSecuencia;
+      const res = await apiCall("POST", "/documentos", key, { campos: e31 }, { "idempotency-key": "pedido-1" });
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201);
+      const doc = (await json(res)).data;
+      expect(doc).toMatchObject({ tipo: "31", encf: "E310000000001", estado: "emitido", rncComprador: "131246796", dgii: { envio: "completo", estadoCola: "pending" } });
+      expect(doc.urlQR).toContain("rncemisor=101001577&rnccomprador=131246796&encf=E310000000001");
+      // Repetir el pedido con la misma clave devuelve el mismo comprobante (no gasta otro número).
+      const again = await apiCall("POST", "/documentos", key, { campos: e31 }, { "idempotency-key": "pedido-1" });
+      expect(again.status).toBe(200);
+      expect((await json(again)).data.id).toBe(doc.id);
+
+      // Va a la DGII por la misma cola; al aceptarse, se avisa al sistema del cliente con la firma del secreto.
+      await run(b, step());
+      expect(await run(b, step())).toMatchObject({ accepted: 1 });
+      expect((await json(await apiCall("GET", "/documentos/E310000000001", key))).data).toMatchObject({ estado: "aceptado", dgii: { estado: "Aceptado" } });
+      expect(await processApiEvents(deps(), step(), 20, b.orgId)).toBe(1);
+      const aviso = dgii.webhooks.at(-1)!;
+      expect(aviso.event).toBe("documento.aceptado");
+      expect(aviso.signature).toBe(signEvent(hook.secret, aviso.body));
+      expect(JSON.parse(aviso.body)).toMatchObject({ evento: "documento.aceptado", encf: "E310000000001", tipo: "31", estado: "aceptado" });
+      const xml = await apiCall("GET", "/documentos/E310000000001/xml", key);
+      expect(xml.headers.get("content-type")).toContain("application/xml");
+      expect(verifyEcfSignature(await xml.text())).toBe(true);
+
+      // E32 pequeña con el e-NCF que manda el sistema del cliente: va como resumen (RFCE).
+      const e32 = fieldsFromXml(buildEcf(sampleEcf("E32", { seller, encf: "E320000000777" })).xml);
+      const consumo = (await json(await apiCall("POST", "/documentos", key, { campos: e32 }))).data;
+      expect(consumo).toMatchObject({ encf: "E320000000777", dgii: { envio: "resumen" } });
+      expect(await run(b, step())).toMatchObject({ accepted: 1 });
+      expect(dgii.summaries.at(-1)!.xml).toContain("<eNCF>E320000000777</eNCF>");
+
+      // Un e-NCF no se usa dos veces, ni se emite a nombre de otro RNC.
+      expect((await apiCall("POST", "/documentos", key, { campos: e32 })).status).toBe(409);
+      const ajeno = fieldsFromXml(buildEcf(sampleEcf("E32", { encf: "E320000000778" })).xml);
+      expect((await apiCall("POST", "/documentos", key, { campos: ajeno })).status).toBe(422);
+      const listado = await json(await apiCall("GET", "/documentos?estado=aceptado", key));
+      expect(listado.total).toBe(2);
+
+      // Revocada, deja de funcionar al instante.
+      expect((await call(`/v1/api/keys/${created.id}`, { method: "DELETE", cookie: b.cookie })).status).toBe(204);
+      expect((await apiCall("GET", "/documentos", key)).status).toBe(401);
     });
 
     it("modo certificación: arma, firma y envía documentos del set dados campo por campo", async () => {
