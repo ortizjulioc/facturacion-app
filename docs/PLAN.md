@@ -52,6 +52,9 @@ pnpm db:deploy      # aplica las migraciones
 pnpm turbo run dev --filter=@facturacion/web --filter=@facturacion/api   # web en http://localhost:3000 y API en http://localhost:3001 («pnpm dev» también abre la caja Electron, que falla si no está instalada)
 ```
 
+> Si `pnpm dev` falla con `Error: Electron uninstall`, falta el ejecutable de Electron (pnpm no corrió su script de instalación). Descárgalo una vez con `node apps/pos/node_modules/electron/install.js` (`pnpm rebuild electron` no basta).
+> Si `pnpm dev` muere al instante con `exit code 3221226505` en PowerShell: turbo 2.11.11 se cae en la consola de Windows (en Git Bash funciona). `turbo` está fijado en **2.11.8** en `package.json`; no lo actualices sin probar `pnpm dev` en PowerShell. Si vuelve a pasar, borra una carpeta suelta `node_modules/@turbo` (turbo la prefiere sobre la versión instalada) y corre `pnpm install`.
+
 Abre `http://localhost:3000/registro`, crea una empresa y ya tienes un entorno completo. Comprobación final: `pnpm lint && pnpm typecheck && pnpm test && pnpm build`.
 
 > El `.env` **no está en git** (contiene secretos). En la PC nueva se genera con `pnpm db:bootstrap`; no copies el de la otra PC.
