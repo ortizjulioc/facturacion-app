@@ -118,6 +118,31 @@ describe.skipIf(!process.env.DATABASE_URL)("RLS multiempresa", () => {
     ).rejects.toThrow();
   });
 
+  it("los roles de trabajo están aislados por empresa y no se borran mientras estén asignados", async () => {
+    const asA = withTenant(prisma, orgA);
+    const asB = withTenant(prisma, orgB);
+    const role = await asA.staffRole.create({
+      data: { organizationId: orgA, name: "Cajero RLS", permissions: ["facturas.emitir"] },
+    });
+    expect(await asA.staffRole.count({ where: { name: "Cajero RLS" } })).toBe(1);
+    expect(await asB.staffRole.count()).toBe(0);
+    expect(await prisma.staffRole.count()).toBe(0); // sin tenant no se ve nada
+    await expect(
+      asB.staffRole.create({ data: { organizationId: orgA, name: "Intruso", permissions: [] } }),
+    ).rejects.toThrow();
+    await expect(asB.staffRole.update({ where: { id: role.id }, data: { name: "Cambiado" } })).rejects.toThrow();
+
+    // Asignado a un miembro, el rol no se puede borrar.
+    const userId = `rls-user-${randomUUID()}`;
+    await prisma.user.create({ data: { id: userId, name: "Rol", email: `${userId}@example.com` } });
+    await prisma.member.create({
+      data: { id: randomUUID(), organizationId: orgA, userId, role: "member", staffRoleId: role.id },
+    });
+    await expect(asA.staffRole.delete({ where: { id: role.id } })).rejects.toThrow();
+    await prisma.user.delete({ where: { id: userId } });
+    await asA.staffRole.delete({ where: { id: role.id } });
+  });
+
   describe("documentos fiscales", () => {
     const draftDoc = async (org: string) => {
       const as = withTenant(prisma, org);
@@ -1007,6 +1032,70 @@ describe.skipIf(!process.env.DATABASE_URL)("RLS multiempresa", () => {
       await expect(as.cashShift.delete({ where: { id: shift.id } })).rejects.toThrow();
       expect((await as.cashShift.findUniqueOrThrow({ where: { id: shift.id } })).terminalId).toBe(terminal.id);
     });
+  });
+
+  it("la agenda (servicios, citas, avisos y ajustes) está aislada por empresa", async () => {
+    const asA = withTenant(prisma, orgA);
+    const asB = withTenant(prisma, orgB);
+    const service = await asA.appointmentService.create({
+      data: { organizationId: orgA, name: "Corte RLS", durationMinutes: 30 },
+    });
+    const startsAt = new Date("2030-01-10T14:00:00Z");
+    const appt = await asA.appointment.create({
+      data: {
+        organizationId: orgA,
+        serviceId: service.id,
+        contactName: "Cliente RLS",
+        startsAt,
+        endsAt: new Date(startsAt.getTime() + 30 * 60_000),
+        publicToken: `tok-${randomUUID()}`,
+      },
+    });
+    const notice = await asA.appointmentNotice.create({
+      data: { organizationId: orgA, appointmentId: appt.id, channel: "EMAIL", kind: "REMINDER", recipient: "a@example.com", sendAt: startsAt },
+    });
+    await asA.appointmentSettings.create({ data: { organizationId: orgA } });
+
+    for (const model of ["appointmentService", "appointment", "appointmentNotice", "appointmentSettings"] as const) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect(await (asA[model] as any).count(), `${model} visible para su dueño`).toBe(1);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect(await (asB[model] as any).count(), `${model} oculto para otra empresa`).toBe(0);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect(await (prisma[model] as any).count(), `${model} sin tenant`).toBe(0);
+    }
+    await expect(
+      asB.appointment.create({
+        data: { organizationId: orgA, contactName: "Intruso", startsAt, endsAt: new Date(startsAt.getTime() + 60_000), publicToken: `x-${randomUUID()}` },
+      }),
+    ).rejects.toThrow();
+    await expect(asB.appointmentNotice.update({ where: { id: notice.id }, data: { state: "SENT" } })).rejects.toThrow();
+
+    // La cita no puede terminar antes de empezar.
+    await expect(
+      asA.appointment.create({
+        data: { organizationId: orgA, contactName: "Al revés", startsAt, endsAt: startsAt, publicToken: `r-${randomUUID()}` },
+      }),
+    ).rejects.toThrow();
+
+    // El enlace público solo puede LEER la cita por su token; no escribir.
+    const viaLink = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.system', 'appointment-link', TRUE)`;
+      return tx.appointment.findFirst({ where: { publicToken: appt.publicToken } });
+    });
+    expect(viaLink?.id).toBe(appt.id);
+    const written = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.system', 'appointment-link', TRUE)`;
+      return tx.appointment.updateMany({ where: { id: appt.id }, data: { status: "CANCELLED" } });
+    });
+    expect(written.count).toBe(0);
+
+    // El trabajador ve los avisos de todas las empresas.
+    const forWorker = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.system', 'fiscal-worker', TRUE)`;
+      return tx.appointmentNotice.count({ where: { id: notice.id } });
+    });
+    expect(forWorker).toBe(1);
   });
 
   it("la bitácora es inmutable para el rol de la app", async () => {

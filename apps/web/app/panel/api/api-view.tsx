@@ -13,7 +13,8 @@ import { useQuery } from "@/lib/use-query";
  * donde recibe las respuestas de la DGII y lo emitido por la API. La guía para el programador está en docs/API-ECF.md.
  */
 export function ApiView() {
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("api.administrar");
   const { confirm, prompt, toast } = useDialogs();
   const [error, setError] = useState<string | null>(null);
   const [newKey, setNewKey] = useState<string | null>(null);
@@ -194,7 +195,7 @@ export function ApiView() {
 
       <Modal open={newKey !== null} onClose={() => setNewKey(null)} title="Llave creada">
         <p className="text-sm">Cópiala ahora: por seguridad no se vuelve a mostrar. Si la pierdes, revócala y crea otra.</p>
-        <p className="break-all rounded-md bg-zinc-100 p-3 font-mono text-sm dark:bg-zinc-900">{newKey}</p>
+        <p className="break-all rounded-lg bg-zinc-100 p-3 font-mono text-sm dark:bg-zinc-900">{newKey}</p>
         <div className="flex justify-end gap-2">
           <Button
             variant="secondary"

@@ -13,7 +13,7 @@ import {
   quantity,
   uuidParam,
 } from "../lib/schemas";
-import { requireRole } from "../middleware/tenant";
+import { hasPermission, requirePermission } from "../middleware/tenant";
 import type { AppEnv, TenantTx } from "../types";
 
 type ProductRow = Prisma.ProductGetPayload<object>;
@@ -43,11 +43,7 @@ export const productDto = (p: ProductRow, showCost = false) => ({
   ...(showCost ? { lastCost: p.lastCost === null ? null : fromCents(p.lastCost) } : {}),
 });
 
-const seesCost = (c: Context<AppEnv>) =>
-  c
-    .get("role")
-    .split(",")
-    .some((r) => ["owner", "admin"].includes(r.trim()));
+const seesCost = (c: Context<AppEnv>) => hasPermission(c.get("permissions"), "productos.costos");
 
 const fields = {
   name: z.string().trim().min(1).max(200),
@@ -112,7 +108,7 @@ const updateProduct = z
 
 const productsQuery = listQuery.extend({ categoryId: z.uuid().optional() });
 
-const canWrite = requireRole("owner", "admin");
+const canWrite = requirePermission("productos.editar");
 
 async function assertCategory(tx: TenantTx, categoryId: string | null | undefined) {
   if (!categoryId) return;

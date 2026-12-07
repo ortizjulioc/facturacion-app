@@ -6,7 +6,7 @@ import { DOCUMENT_TYPES, normalizeDocument } from "@facturacion/core";
 import type { Prisma } from "@facturacion/db";
 import { auditEntry } from "../lib/audit";
 import { listQuery, optionalText, pageOf, uuidParam } from "../lib/schemas";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 const documentType = z.enum(DOCUMENT_TYPES);
@@ -42,7 +42,7 @@ function normalizeCustomerDocument<T extends DocFields>(input: T) {
 const createCustomer = base;
 const updateCustomer = base.partial().extend({ active: z.boolean().optional() });
 
-const canWrite = requireRole("owner", "admin", "member");
+const canWrite = requirePermission("clientes.editar");
 
 export const customers = new Hono<AppEnv>()
   .get("/", zv("query", listQuery), async (c) => {

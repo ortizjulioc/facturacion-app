@@ -7,7 +7,7 @@ import { annulUnused, cancelStale } from "../lib/annulment";
 import { auditEntry } from "../lib/audit";
 import { uuidParam } from "../lib/schemas";
 import { zv } from "../lib/validator";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 type SequenceRow = Prisma.SequenceGetPayload<object>;
@@ -49,7 +49,7 @@ const updateSequence = z.object({
   toNumber: number10.optional(),
 });
 
-const canWrite = requireRole("owner", "admin");
+const canWrite = requirePermission("fiscal.configurar");
 
 type AnnulmentRow = Prisma.SequenceAnnulmentGetPayload<object>;
 const annulmentDto = (a: AnnulmentRow) => ({

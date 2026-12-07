@@ -18,11 +18,12 @@ import { formatDate, formatDateTime, money, PAYMENT_LABELS } from "@/lib/format"
 import { useQuery } from "@/lib/use-query";
 
 const linkButton =
-  "inline-flex items-center justify-center rounded-md px-3.5 py-2 text-sm font-medium transition border border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900";
+  "inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-surface px-3.5 py-2 text-sm font-medium whitespace-nowrap shadow-card transition-colors hover:border-zinc-400 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:border-zinc-600 dark:hover:bg-zinc-800";
 
 export function PurchaseDetail({ id }: { id: string }) {
   const router = useRouter();
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("compras.gestionar");
   const { confirm, toast } = useDialogs();
   const load = useMemo(
     () => async () =>
@@ -92,7 +93,7 @@ export function PurchaseDetail({ id }: { id: string }) {
       />
       <ErrorNote message={actionError} />
 
-      <article className="space-y-6 rounded-lg border border-zinc-200 p-6 dark:border-zinc-800">
+      <article className="space-y-6 rounded-xl border border-zinc-200 bg-surface shadow-card p-6 dark:border-zinc-800">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div className="text-sm">
             <p className="text-xs uppercase tracking-wide text-zinc-500">Proveedor</p>
@@ -217,7 +218,7 @@ export function PurchaseDetail({ id }: { id: string }) {
         </div>
         {/* E41/E43: comprobante electrónico que emite la empresa (firma y envío a la DGII). */}
         {(p.ecf || p.fiscal) && (
-          <section className="space-y-1 rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+          <section className="space-y-1 rounded-xl border border-zinc-200 bg-surface shadow-card p-3 text-sm dark:border-zinc-800">
             <p className="text-xs uppercase tracking-wide text-zinc-500">Comprobante electrónico</p>
             {p.ecf && (
               <p className="text-zinc-600 dark:text-zinc-400">
@@ -340,7 +341,7 @@ function Datos606({
   }
 
   return (
-    <section className="space-y-3 rounded-md border border-zinc-200 p-4 dark:border-zinc-800">
+    <section className="space-y-3 rounded-xl border border-zinc-200 bg-surface shadow-card p-4 dark:border-zinc-800">
       <h2 className="text-sm font-medium">Datos para el formato 606</h2>
       <div className="flex flex-wrap items-end gap-4">
         <label className="flex flex-col gap-1.5 text-sm font-medium">
@@ -349,7 +350,7 @@ function Datos606({
             type="date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
-            className="rounded-md border border-zinc-300 bg-background px-3 py-2 text-sm dark:border-zinc-700"
+            className="rounded-lg border border-zinc-300 bg-surface px-3 py-2 text-sm dark:border-zinc-700"
           />
           <span className="text-xs font-normal text-zinc-500">
             {credit && !date ? "Compra a crédito: sin pagar todavía" : "Vacía: se toma la del comprobante"}
@@ -361,7 +362,7 @@ function Datos606({
             <select
               value={type}
               onChange={(e) => setType(e.target.value)}
-              className="rounded-md border border-zinc-300 bg-background px-3 py-2 text-sm dark:border-zinc-700"
+              className="rounded-lg border border-zinc-300 bg-surface px-3 py-2 text-sm dark:border-zinc-700"
             >
               <option value="">Elegir…</option>
               {Object.entries(ISR_WITHHOLDING_TYPES).map(([k, label]) => (
@@ -382,7 +383,7 @@ function Datos606({
                 placeholder="0.00"
                 value={toCost}
                 onChange={(e) => setToCost(e.target.value)}
-                className="w-32 rounded-md border border-zinc-300 bg-background px-3 py-2 text-sm dark:border-zinc-700"
+                className="w-32 rounded-lg border border-zinc-300 bg-surface px-3 py-2 text-sm dark:border-zinc-700"
               />
               <span className="text-xs font-normal text-zinc-500">No se adelanta en el ITBIS</span>
             </label>
@@ -393,7 +394,7 @@ function Datos606({
                 placeholder="0.00"
                 value={proportional}
                 onChange={(e) => setProportional(e.target.value)}
-                className="w-32 rounded-md border border-zinc-300 bg-background px-3 py-2 text-sm dark:border-zinc-700"
+                className="w-32 rounded-lg border border-zinc-300 bg-surface px-3 py-2 text-sm dark:border-zinc-700"
               />
               <span className="text-xs font-normal text-zinc-500">Art. 349 de la Ley 11-92</span>
             </label>

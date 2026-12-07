@@ -73,12 +73,13 @@ const NOT_RECEIVED_LABELS: Record<number, string> = {
 };
 
 const linkButton =
-  "inline-flex items-center justify-center rounded-md px-3.5 py-2 text-sm font-medium transition";
+  "inline-flex min-h-9 items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium whitespace-nowrap shadow-card transition-colors";
 
 export function InvoiceDetail({ id }: { id: string }) {
   const router = useRouter();
   const { confirm, toast } = useDialogs();
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("facturas.dgii");
   const load = useMemo(
     () => async () => {
       const [doc, company] = await Promise.all([
@@ -131,7 +132,7 @@ export function InvoiceDetail({ id }: { id: string }) {
                 <>
                   <Link
                     href={`/panel/facturas/${doc.id}/editar`}
-                    className={`${linkButton} border border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900`}
+                    className={`${linkButton} border border-zinc-300 bg-surface hover:border-zinc-400 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:border-zinc-600 dark:hover:bg-zinc-800`}
                   >
                     Editar
                   </Link>
@@ -232,13 +233,13 @@ export function InvoiceDetail({ id }: { id: string }) {
                     <>
                       <Link
                         href={`/panel/facturas/nueva?type=E34&ref=${doc.id}`}
-                        className={`${linkButton} border border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900`}
+                        className={`${linkButton} border border-zinc-300 bg-surface hover:border-zinc-400 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:border-zinc-600 dark:hover:bg-zinc-800`}
                       >
                         Nota de crédito
                       </Link>
                       <Link
                         href={`/panel/facturas/nueva?type=E33&ref=${doc.id}`}
-                        className={`${linkButton} border border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900`}
+                        className={`${linkButton} border border-zinc-300 bg-surface hover:border-zinc-400 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:border-zinc-600 dark:hover:bg-zinc-800`}
                       >
                         Nota de débito
                       </Link>
@@ -252,7 +253,7 @@ export function InvoiceDetail({ id }: { id: string }) {
         <ErrorNote message={actionError} />
       </div>
 
-      <article className="space-y-6 rounded-lg border border-zinc-200 p-6 print:border-0 print:p-0 dark:border-zinc-800">
+      <article className="space-y-6 rounded-xl border border-zinc-200 bg-surface shadow-card p-6 print:border-0 print:p-0 print:shadow-none dark:border-zinc-800">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-lg font-semibold">
@@ -421,7 +422,7 @@ export function InvoiceDetail({ id }: { id: string }) {
           </div>
         </div>
         {(doc.fiscal || doc.fiscalBlock) && !draft && (
-          <section className="no-print space-y-1 rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+          <section className="no-print space-y-1 rounded-xl border border-zinc-200 bg-surface shadow-card p-3 text-sm dark:border-zinc-800">
             <p className="text-xs uppercase tracking-wide text-zinc-500">
               Envío a la DGII{doc.fiscal?.kind === "RFCE" ? " · resumen de factura de consumo (RFCE)" : ""}
             </p>
@@ -454,7 +455,7 @@ export function InvoiceDetail({ id }: { id: string }) {
           </section>
         )}
         {doc.delivery && (
-          <section className="no-print rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+          <section className="no-print rounded-xl border border-zinc-200 bg-surface shadow-card p-3 text-sm dark:border-zinc-800">
             <p className="text-xs uppercase tracking-wide text-zinc-500">Entrega al comprador (contribuyente electrónico)</p>
             <p>
               <Badge tone={doc.delivery.state === "DELIVERED" ? "success" : doc.delivery.state === "PENDING" || doc.delivery.state === "NOT_ELECTRONIC" ? "neutral" : "warning"}>
@@ -482,7 +483,7 @@ export function InvoiceDetail({ id }: { id: string }) {
           </section>
         )}
         {doc.approval && (
-          <section className="no-print rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+          <section className="no-print rounded-xl border border-zinc-200 bg-surface shadow-card p-3 text-sm dark:border-zinc-800">
             <p className="text-xs uppercase tracking-wide text-zinc-500">Respuesta comercial del cliente</p>
             <p>
               <Badge tone={doc.approval.approved ? "success" : "warning"}>{doc.approval.approved ? "Aprobó el comprobante" : "Rechazó el comprobante"}</Badge>
@@ -592,9 +593,9 @@ function Retenciones({
     }
   }
 
-  const field = "rounded-md border border-zinc-300 bg-background px-3 py-2 text-sm dark:border-zinc-700";
+  const field = "rounded-lg border border-zinc-300 bg-surface px-3 py-2 text-sm dark:border-zinc-700";
   return (
-    <section className="no-print space-y-2 rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+    <section className="no-print space-y-2 rounded-xl border border-zinc-200 bg-surface shadow-card p-3 dark:border-zinc-800">
       <p className="text-xs uppercase tracking-wide text-zinc-500">Retenciones del cliente (formato 607, en pesos)</p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-xs font-medium">

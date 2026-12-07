@@ -69,7 +69,8 @@ async function loadSetup() {
 }
 
 export function InventarioView({ initialLowOnly = false }: { initialLowOnly?: boolean }) {
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("inventario.ajustar");
   const { toast } = useDialogs();
   const setup = useQuery(loadSetup);
 
@@ -134,7 +135,7 @@ export function InventarioView({ initialLowOnly = false }: { initialLowOnly?: bo
       <div className="flex flex-wrap items-end gap-3">
         <div
           role="tablist"
-          className="flex rounded-md border border-zinc-300 p-0.5 dark:border-zinc-700"
+          className="flex rounded-lg border border-zinc-300 p-0.5 dark:border-zinc-700"
         >
           {(["stock", "movements"] as const).map((t) => (
             <button
@@ -216,7 +217,7 @@ export function InventarioView({ initialLowOnly = false }: { initialLowOnly?: bo
       </div>
 
       {canManage && settings && (
-        <div className="rounded-md border border-zinc-200 px-4 py-3 text-sm dark:border-zinc-800">
+        <div className="rounded-xl border border-zinc-200 bg-surface shadow-card px-4 py-3 text-sm dark:border-zinc-800">
           <Checkbox
             label="Permitir emitir facturas aunque falte existencia (el saldo queda en negativo)"
             checked={settings.allowNegativeStock}

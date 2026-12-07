@@ -79,7 +79,7 @@ export function CertificateCard({ canManage }: { canManage: boolean }) {
       <ErrorNote message={error} />
 
       {cert ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 p-4 text-sm dark:border-zinc-800">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-surface shadow-card p-4 text-sm dark:border-zinc-800">
           <div className="space-y-1">
             <p className="font-medium">{cert.subject}</p>
             <p className="text-zinc-600 dark:text-zinc-400">
@@ -95,7 +95,7 @@ export function CertificateCard({ canManage }: { canManage: boolean }) {
         </div>
       ) : (
         cert === null && (
-          <p className="rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
             Aún no hay un certificado: los comprobantes se emiten sin firma y sin QR. Podrás firmarlos después.
           </p>
         )

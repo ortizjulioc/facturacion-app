@@ -15,10 +15,13 @@ import { createApp } from "./app";
 import { createAuth } from "./auth";
 import { loadEnv } from "./env";
 import { createLogger } from "./logger";
+import { initInstance, readInstanceInput } from "./lib/instance-init";
 import { MAX_SEND_ATTEMPTS, processDue } from "./lib/fiscal";
 import { processApprovals } from "./lib/receiver";
 import { processDeliveries } from "./lib/delivery";
 import { processApiEvents, signEvent } from "./lib/api-events";
+import { processAppointmentNotices } from "./lib/appointments";
+import { NoticeError, type Notifier } from "./lib/notify";
 import { exchangeSeed, issueSeed, SeedStore, verifyToken } from "./lib/receiver-auth";
 import { open } from "./lib/secrets";
 
@@ -33,6 +36,8 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
     ...process.env,
     NODE_ENV: "test",
     LOG_LEVEL: "error",
+    // Las pruebas crean empresas con el registro público (el modo instancia se prueba aparte).
+    PUBLIC_SIGNUP: "true",
     FE_RATE_LIMIT_PER_MINUTE: "100000",
     FE_RATE_LIMIT_PER_RNC_PER_MINUTE: "100000",
     FE_AUTH_RATE_LIMIT_PER_MINUTE: "100000",
@@ -206,12 +211,36 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
     },
   };
 
+  /** Correo y WhatsApp de mentira: anotan lo que se «envía» y fallan cuando una prueba lo prepara. */
+  const outbox: { channel: "EMAIL" | "WHATSAPP"; to: string; text: string; subject?: string }[] = [];
+  const noticeFails: { EMAIL: NoticeError[]; WHATSAPP: NoticeError[] } = { EMAIL: [], WHATSAPP: [] };
+  const notifier: Notifier = {
+    email: {
+      configured: true,
+      send: async (m) => {
+        const fail = noticeFails.EMAIL.shift();
+        if (fail) throw fail;
+        outbox.push({ channel: "EMAIL", to: m.to, text: m.text, subject: m.subject });
+      },
+    },
+    whatsapp: {
+      configured: true,
+      status: async () => ({ estado: "conectado", numero: "18090000000", qr: null }),
+      send: async (phone, text) => {
+        const fail = noticeFails.WHATSAPP.shift();
+        if (fail) throw fail;
+        outbox.push({ channel: "WHATSAPP", to: phone, text });
+      },
+    },
+  };
+
   const app = createApp({
     env,
     prisma,
     auth: createAuth(prisma, env),
     logger: createLogger(env),
     fiscalFetch: dgii.fetch,
+    notifier,
   });
   const origin = env.WEB_ORIGIN.split(",")[0]!;
   const tag = randomUUID().slice(0, 8);
@@ -7281,6 +7310,504 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
         "product.update",
       ]);
       expect(logs.every((l) => l.actorUserId)).toBe(true);
+    });
+  });
+
+  describe("agenda: citas y recordatorios", () => {
+    const HOUR = 3_600_000;
+    /** Una hora en punto dentro de `days` días (siempre en el futuro). */
+    const future = (days: number, hourUtc = 14) => {
+      const d = new Date(Date.now() + days * 86_400_000);
+      d.setUTCHours(hourUtc, 0, 0, 0);
+      return d;
+    };
+    const noticesOf = async (orgId: string, appointmentId: string) =>
+      withTenant(prisma, orgId).appointmentNotice.findMany({
+        where: { appointmentId },
+        orderBy: [{ sendAt: "asc" }, { channel: "asc" }, { createdAt: "asc" }],
+      });
+    const workerDeps = () => ({ env, prisma, logger: createLogger(env), notifier });
+
+    it("agenda una cita con cliente y servicio, programa los avisos y los envía a su hora", async () => {
+      const o = await owner("ag1");
+      const service = await post("/v1/agenda/services", { name: "Corte", durationMinutes: 45, price: "500.00", color: "#aa3300" }, o.cookie);
+      expect(service.status).toBe(201);
+      const serviceData = (await json(service)).data;
+      expect(serviceData.price).toBe("500.00");
+      const customer = await post("/v1/customers", { name: "Ana Pérez", phone: "809-555-1234", email: "Ana@Example.com" }, o.cookie);
+      const customerId = (await json(customer)).data.id;
+
+      const startsAt = future(3);
+      const res = await post(
+        "/v1/appointments",
+        { startsAt: startsAt.toISOString(), serviceId: serviceData.id, customerId, staffUserId: o.userId },
+        o.cookie,
+      );
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201);
+      const appt = (await json(res)).data;
+      expect(appt).toMatchObject({
+        contactName: "Ana Pérez",
+        contactPhone: "18095551234",
+        contactEmail: "ana@example.com",
+        status: "SCHEDULED",
+        service: { name: "Corte" },
+        staff: { id: o.userId },
+      });
+      expect(new Date(appt.endsAt).getTime() - new Date(appt.startsAt).getTime()).toBe(45 * 60_000);
+      expect(appt.publicToken).toMatch(/^[A-Za-z0-9_-]{40,}$/);
+
+      // Aviso de agendado + recordatorios de 1 día y 2 horas, por los dos canales.
+      const plan = await noticesOf(o.orgId, appt.id);
+      expect(plan.map((n) => `${n.kind}/${n.channel}`)).toEqual([
+        "CONFIRMATION/EMAIL",
+        "CONFIRMATION/WHATSAPP",
+        "REMINDER/EMAIL",
+        "REMINDER/WHATSAPP",
+        "REMINDER/EMAIL",
+        "REMINDER/WHATSAPP",
+      ]);
+      expect(plan[2]!.sendAt.getTime()).toBe(startsAt.getTime() - 24 * HOUR);
+
+      // El detalle trae los avisos; el listado no expone el token.
+      const detail = (await json(await get(`/v1/appointments/${appt.id}`, o.cookie))).data;
+      expect(detail.notices).toHaveLength(6);
+      const range = `from=${new Date(startsAt.getTime() - HOUR).toISOString()}&to=${new Date(startsAt.getTime() + HOUR).toISOString()}`;
+      const list = (await json(await get(`/v1/appointments?${range}`, o.cookie))).data;
+      expect(list.map((a: Json) => a.id)).toEqual([appt.id]);
+      expect(list[0].publicToken).toBeUndefined();
+
+      // El trabajador manda primero los avisos de agendado…
+      outbox.length = 0;
+      expect(await processAppointmentNotices(workerDeps(), new Date(), 20, o.orgId)).toBe(2);
+      expect(outbox.map((m) => `${m.channel}:${m.to}`).sort()).toEqual(["EMAIL:ana@example.com", "WHATSAPP:18095551234"]);
+      const wa = outbox.find((m) => m.channel === "WHATSAPP")!.text;
+      expect(wa).toContain("Hola Ana,");
+      expect(wa).toContain("Corte");
+      expect(wa).toContain(`/cita/${appt.publicToken}`);
+      // …y los recordatorios cuando les toca (no antes).
+      outbox.length = 0;
+      expect(await processAppointmentNotices(workerDeps(), new Date(startsAt.getTime() - 25 * HOUR), 20, o.orgId)).toBe(0);
+      expect(await processAppointmentNotices(workerDeps(), new Date(startsAt.getTime() - 23 * HOUR), 20, o.orgId)).toBe(2);
+      expect(outbox[0]!.text).toMatch(/te recordamos tu cita de Corte/);
+      const states = (await noticesOf(o.orgId, appt.id)).map((n) => n.state);
+      expect(states.filter((s) => s === "SENT")).toHaveLength(4);
+      expect(states.filter((s) => s === "PENDING")).toHaveLength(2);
+    });
+
+    it("no deja dos citas a la vez para la misma persona, salvo que se pida", async () => {
+      const o = await owner("ag2");
+      const startsAt = future(2);
+      const body = { startsAt: startsAt.toISOString(), durationMinutes: 60, contactName: "Uno", staffUserId: o.userId };
+      expect((await post("/v1/appointments", body, o.cookie)).status).toBe(201);
+      const clash = await post(
+        "/v1/appointments",
+        { ...body, contactName: "Dos", startsAt: new Date(startsAt.getTime() + 30 * 60_000).toISOString() },
+        o.cookie,
+      );
+      expect(clash.status).toBe(409);
+      expect((await json(clash)).error).toMatch(/ya tiene una cita/);
+      expect((await post("/v1/appointments", { ...body, contactName: "Dos", allowOverlap: true }, o.cookie)).status).toBe(201);
+      // Justo al terminar la otra sí cabe; sin quien atiende no hay choque.
+      const after = { ...body, contactName: "Tres", startsAt: new Date(startsAt.getTime() + HOUR).toISOString() };
+      expect((await post("/v1/appointments", after, o.cookie)).status).toBe(201);
+      expect((await post("/v1/appointments", { ...body, staffUserId: null, contactName: "Cuatro" }, o.cookie)).status).toBe(201);
+      // Datos inválidos.
+      expect((await post("/v1/appointments", { ...body, contactName: "", staffUserId: null }, o.cookie)).status).toBe(422);
+      expect((await post("/v1/appointments", { ...body, contactPhone: "123", staffUserId: null }, o.cookie)).status).toBe(400);
+      expect((await post("/v1/appointments", { ...body, staffUserId: "no-existe" }, o.cookie)).status).toBe(422);
+    });
+
+    it("mover la cita cambia sus avisos; cancelarla avisa y anula los recordatorios", async () => {
+      const o = await owner("ag3");
+      const startsAt = future(4);
+      const created = (
+        await json(await post("/v1/appointments", { startsAt: startsAt.toISOString(), contactName: "Luis", contactPhone: "8295550000" }, o.cookie))
+      ).data;
+      await processAppointmentNotices(workerDeps(), new Date(), 20, o.orgId);
+
+      const moved = future(5, 15);
+      const upd = await patch(`/v1/appointments/${created.id}`, { startsAt: moved.toISOString() }, o.cookie);
+      expect(upd.status).toBe(200);
+      let notices = await noticesOf(o.orgId, created.id);
+      expect(notices.filter((n) => n.state === "PENDING").map((n) => n.kind)).toEqual(["RESCHEDULE", "REMINDER", "REMINDER"]);
+      expect(notices.filter((n) => n.state === "CANCELLED")).toHaveLength(2);
+      // Cambiar solo una nota no manda nada nuevo.
+      await patch(`/v1/appointments/${created.id}`, { notes: "Trae la receta" }, o.cookie);
+      expect((await noticesOf(o.orgId, created.id)).length).toBe(notices.length);
+
+      const cancel = await post(`/v1/appointments/${created.id}/status`, { status: "CANCELLED", reason: "Lo pidió por teléfono" }, o.cookie);
+      expect((await json(cancel)).data).toMatchObject({ status: "CANCELLED", cancelReason: "Lo pidió por teléfono" });
+      notices = await noticesOf(o.orgId, created.id);
+      expect(notices.filter((n) => n.state === "PENDING").map((n) => n.kind)).toEqual(["CANCELLATION"]);
+      // Una cita cancelada no se edita ni recibe recordatorios manuales.
+      expect((await patch(`/v1/appointments/${created.id}`, { notes: "x" }, o.cookie)).status).toBe(409);
+      expect((await post(`/v1/appointments/${created.id}/remind`, { channels: ["WHATSAPP"] }, o.cookie)).status).toBe(409);
+      // Reactivarla la vuelve a avisar.
+      await post(`/v1/appointments/${created.id}/status`, { status: "SCHEDULED" }, o.cookie);
+      notices = await noticesOf(o.orgId, created.id);
+      expect(notices.filter((n) => n.state === "PENDING").map((n) => n.kind)).toEqual(["CONFIRMATION", "REMINDER", "REMINDER"]);
+      // Atendida: lo pendiente se anula.
+      await post(`/v1/appointments/${created.id}/status`, { status: "COMPLETED" }, o.cookie);
+      expect((await noticesOf(o.orgId, created.id)).filter((n) => n.state === "PENDING")).toHaveLength(0);
+    });
+
+    it("los fallos de envío se reintentan o se dan por perdidos según el motivo", async () => {
+      const o = await owner("ag4");
+      const startsAt = future(3);
+      const a = (
+        await json(
+          await post(
+            "/v1/appointments",
+            { startsAt: startsAt.toISOString(), contactName: "Eva", contactPhone: "8095550001", contactEmail: "eva@example.com" },
+            o.cookie,
+          ),
+        )
+      ).data;
+      noticeFails.WHATSAPP.push(new NoticeError("Ese numero no tiene cuenta de WhatsApp", true));
+      noticeFails.EMAIL.push(new NoticeError("No se pudo conectar con el servidor de correo", false));
+      const now = new Date();
+      await processAppointmentNotices(workerDeps(), now, 20, o.orgId);
+      const confirmations = (await noticesOf(o.orgId, a.id)).filter((n) => n.kind === "CONFIRMATION");
+      const email = confirmations.find((n) => n.channel === "EMAIL")!;
+      const wa = confirmations.find((n) => n.channel === "WHATSAPP")!;
+      expect(wa).toMatchObject({ state: "FAILED", attempts: 1, lastError: "Ese numero no tiene cuenta de WhatsApp" });
+      expect(email).toMatchObject({ state: "PENDING", attempts: 1, lastError: "No se pudo conectar con el servidor de correo" });
+      expect(email.nextAttemptAt.getTime()).toBe(now.getTime() + 60_000);
+      outbox.length = 0;
+      await processAppointmentNotices(workerDeps(), new Date(now.getTime() + 61_000), 20, o.orgId);
+      expect(outbox.map((m) => m.channel)).toEqual(["EMAIL"]);
+
+      // Recordatorio manual: sale en la próxima vuelta del trabajador.
+      const r = await post(`/v1/appointments/${a.id}/remind`, { channels: ["WHATSAPP", "EMAIL"] }, o.cookie);
+      expect(r.status).toBe(202);
+      expect((await json(r)).data.queued).toBe(2);
+      outbox.length = 0;
+      await processAppointmentNotices(workerDeps(), new Date(Date.now() + 1000), 20, o.orgId);
+      expect(outbox.map((m) => m.channel).sort()).toEqual(["EMAIL", "WHATSAPP"]);
+
+      // Con el canal apagado en los ajustes, lo pendiente se omite.
+      const settings = await send(
+        "PUT",
+        "/v1/agenda/settings",
+        {
+          reminderOffsets: [120, 1440, 1440],
+          sendConfirmation: true,
+          emailEnabled: false,
+          whatsappEnabled: true,
+          extraMessage: "Llega 10 minutos antes",
+          dayStartMinutes: 420,
+          dayEndMinutes: 1260,
+        },
+        o.cookie,
+      );
+      expect((await json(settings)).data.reminderOffsets).toEqual([1440, 120]);
+      await processAppointmentNotices(workerDeps(), new Date(startsAt.getTime() - 23 * HOUR), 20, o.orgId);
+      const reminders = (await noticesOf(o.orgId, a.id)).filter(
+        (n) => n.kind === "REMINDER" && n.sendAt.getTime() === startsAt.getTime() - 24 * HOUR,
+      );
+      expect(reminders.find((n) => n.channel === "EMAIL")).toMatchObject({ state: "SKIPPED" });
+      expect(reminders.find((n) => n.channel === "WHATSAPP")).toMatchObject({ state: "SENT" });
+      expect(outbox.at(-1)!.text).toContain("Llega 10 minutos antes");
+    });
+
+    it("el enlace del aviso deja confirmar o cancelar sin cuenta, solo esa cita", async () => {
+      const o = await owner("ag5");
+      const startsAt = future(2);
+      const a = (
+        await json(await post("/v1/appointments", { startsAt: startsAt.toISOString(), contactName: "Rosa", contactEmail: "rosa@example.com" }, o.cookie))
+      ).data;
+      const view = await get(`/public/citas/${a.publicToken}`);
+      expect(view.status).toBe(200);
+      expect((await json(view)).data).toMatchObject({ contactName: "Rosa", status: "SCHEDULED", canChange: true, businessName: "Empresa ag5" });
+      expect((await get(`/public/citas/${"x".repeat(43)}`)).status).toBe(404);
+      expect((await get("/public/citas/corto")).status).toBe(400);
+
+      const confirm = await post(`/public/citas/${a.publicToken}/confirm`, {});
+      expect((await json(confirm)).data.status).toBe("CONFIRMED");
+      const cancel = await post(`/public/citas/${a.publicToken}/cancel`, {});
+      expect((await json(cancel)).data).toMatchObject({ status: "CANCELLED", canChange: false });
+      // Sin aviso de cancelación (lo pidió ella) y sin recordatorios pendientes.
+      expect((await noticesOf(o.orgId, a.id)).filter((n) => n.state === "PENDING")).toHaveLength(0);
+      expect((await post(`/public/citas/${a.publicToken}/confirm`, {})).status).toBe(409);
+      expect((await json(await get(`/v1/appointments/${a.id}`, o.cookie))).data.cancelReason).toMatch(/desde el enlace/);
+    });
+
+    it("permisos, módulo y aislamiento por empresa", async () => {
+      const o = await owner("ag6");
+      const other = await owner("ag6b");
+      const a = (await json(await post("/v1/appointments", { startsAt: future(2).toISOString(), contactName: "Privada" }, o.cookie))).data;
+      // Otra empresa no la ve.
+      expect((await get(`/v1/appointments/${a.id}`, other.cookie)).status).toBe(404);
+      expect((await patch(`/v1/appointments/${a.id}`, { notes: "x" }, other.cookie)).status).toBe(404);
+
+      // Un cajero sin permisos de agenda no entra; con un rol de recepción sí, pero no configura.
+      const password = "clave-de-cajero-larga-1";
+      const email = `ag6c-${tag}@example.com`;
+      const made = await post("/v1/users", { name: "Cajera", email, password, access: "member" }, o.cookie);
+      expect(made.status).toBe(201);
+      const userId = (await json(made)).data.userId as string;
+      createdUsers.push(userId);
+      const signIn = await post("/api/auth/sign-in/email", { email, password });
+      const cashier = await setActive(o.orgId, cookiesOf(signIn));
+      expect((await get("/v1/appointments/staff", cashier)).status).toBe(403);
+      const role = (await json(await post("/v1/roles", { name: "Recepción", permissions: ["citas.usar"] }, o.cookie))).data.id;
+      expect((await patch(`/v1/users/${userId}`, { access: role }, o.cookie)).status).toBeLessThan(300);
+      const staff = (await json(await get("/v1/appointments/staff", cashier))).data;
+      expect(staff.map((s: Json) => s.id).sort()).toEqual([o.userId, userId].sort());
+      expect((await post("/v1/appointments", { startsAt: future(3).toISOString(), contactName: "Desde recepción" }, cashier)).status).toBe(201);
+      expect((await post("/v1/agenda/services", { name: "X", durationMinutes: 30 }, cashier)).status).toBe(403);
+      expect((await get("/v1/agenda/channels", cashier)).status).toBe(403);
+      expect((await get("/v1/agenda/settings", cashier)).status).toBe(200);
+
+      // El administrador ve el estado de los canales y manda una prueba.
+      const channels = (await json(await get("/v1/agenda/channels", o.cookie))).data;
+      expect(channels).toMatchObject({ email: { configured: true }, whatsapp: { configured: true, state: "conectado" } });
+      outbox.length = 0;
+      expect((await post("/v1/agenda/test", { channel: "WHATSAPP", to: "809 555 9999" }, o.cookie)).status).toBe(200);
+      expect(outbox[0]).toMatchObject({ channel: "WHATSAPP", to: "18095559999" });
+      noticeFails.EMAIL.push(new NoticeError("El correo no está configurado en el servidor (SMTP)", true));
+      const failed = await post("/v1/agenda/test", { channel: "EMAIL", to: "a@example.com" }, o.cookie);
+      expect(failed.status).toBe(502);
+      expect((await json(failed)).error).toMatch(/SMTP/);
+
+      // Con el módulo apagado, la agenda desaparece (también para el dueño).
+      await prisma.organization.update({ where: { id: o.orgId }, data: { modules: ["caja"] } });
+      expect((await get("/v1/appointments/staff", o.cookie)).status).toBe(403);
+      expect((await get("/v1/agenda/settings", o.cookie)).status).toBe(403);
+      expect((await json(await get("/v1/me", o.cookie))).access.permissions).not.toContain("citas.usar");
+    });
+  });
+
+  describe("instancia: usuarios, roles, módulos y súper admin", () => {
+    const put = (path: string, body: unknown, cookie?: string) => send("PUT", path, body, cookie);
+    const del = (path: string, cookie?: string) => call(path, { method: "DELETE", cookie });
+    const password = "otra-clave-bien-larga-456";
+    const range = "from=2026-01-01&to=2026-12-31";
+
+    /** Entra con correo y contraseña y deja activa la empresa. */
+    async function login(email: string, pass: string, orgId: string) {
+      const res = await post("/api/auth/sign-in/email", { email, password: pass });
+      expect(res.status).toBe(200);
+      return setActive(orgId, cookiesOf(res));
+    }
+    /** Crea un usuario desde /v1/users y entra con él. */
+    async function addUser(boss: { cookie: string; orgId: string }, label: string, access: string) {
+      const email = `${label}-${tag}@example.com`;
+      const res = await post("/v1/users", { name: `Usuario ${label}`, email, password, access }, boss.cookie);
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201);
+      const { userId } = (await json(res)).data;
+      createdUsers.push(userId);
+      return { userId: userId as string, email, cookie: await login(email, password, boss.orgId) };
+    }
+    async function superAdmin(orgId: string, label: string) {
+      const u = await signUp(label);
+      await prisma.user.update({ where: { id: u.userId }, data: { isSuperAdmin: true } });
+      await prisma.member.create({ data: { id: randomUUID(), organizationId: orgId, userId: u.userId, role: "owner" } });
+      return { ...u, cookie: await setActive(orgId, u.cookie) };
+    }
+
+    it("un usuario con rol solo puede lo que su rol permite, y el rol se edita en caliente", async () => {
+      const boss = await billing("ur1", { seqs: [["E32", 1, 20]] });
+      const created = await post("/v1/roles", { name: "Contador", permissions: ["reportes.ver", "reportes.ver"] }, boss.cookie);
+      expect(created.status).toBe(201);
+      const roleId = (await json(created)).data.id as string;
+      expect((await json(await get("/v1/roles", boss.cookie))).data).toEqual([
+        expect.objectContaining({ id: roleId, name: "Contador", permissions: ["reportes.ver"], members: 0 }),
+      ]);
+
+      const acc = await addUser(boss, "ur1a", roleId);
+      const me = (await json(await get("/v1/me", acc.cookie))).access;
+      expect(me).toMatchObject({
+        role: "member",
+        staffRole: { id: roleId, name: "Contador" },
+        isSuperAdmin: false,
+        permissions: ["reportes.ver"],
+      });
+      expect((await get(`/v1/reports/sales?${range}`, acc.cookie)).status).toBe(200);
+      expect((await post("/v1/documents", draftBody(boss), acc.cookie)).status).toBe(403);
+      expect((await get("/v1/users", acc.cookie)).status).toBe(403);
+
+      // Se le agrega «emitir» al rol y puede facturar de inmediato.
+      const edit = await put(`/v1/roles/${roleId}`, { name: "Contador", permissions: ["reportes.ver", "facturas.emitir"] }, boss.cookie);
+      expect(edit.status).toBe(204);
+      expect((await post("/v1/documents", draftBody(boss), acc.cookie)).status).toBe(201);
+      expect((await json(await get("/v1/roles", boss.cookie))).data[0].members).toBe(1);
+
+      // Un rol asignado no se borra; un permiso desconocido o un rol inexistente se rechazan.
+      expect((await del(`/v1/roles/${roleId}`, boss.cookie)).status).toBe(409);
+      expect((await post("/v1/roles", { name: "Malo", permissions: ["todo.poder"] }, boss.cookie)).status).toBe(400);
+      const ghost = { name: "X", email: `ur1x-${tag}@example.com`, password, access: randomUUID() };
+      expect((await post("/v1/users", ghost, boss.cookie)).status).toBe(404);
+      // Ni el rol de otra empresa.
+      const other = await owner("ur1o");
+      const foreign = (await json(await post("/v1/roles", { name: "Ajeno", permissions: [] }, other.cookie))).data.id;
+      expect((await patch(`/v1/users/${acc.userId}`, { access: foreign }, boss.cookie)).status).toBe(404);
+
+      // Como cajero básico, el rol queda libre y se puede borrar.
+      expect((await patch(`/v1/users/${acc.userId}`, { access: "member" }, boss.cookie)).status).toBe(204);
+      expect((await del(`/v1/roles/${roleId}`, boss.cookie)).status).toBe(204);
+      expect((await json(await get("/v1/me", acc.cookie))).access.permissions).toEqual([
+        "facturas.emitir",
+        "clientes.editar",
+        "restaurante.usar",
+      ]);
+    });
+
+    it("al administrar usuarios nadie se sube de nivel ni toca al dueño", async () => {
+      const boss = await owner("ur2");
+      const hr = (await json(await post("/v1/roles", { name: "Personal", permissions: ["usuarios.administrar"] }, boss.cookie))).data.id;
+      const manager = await addUser(boss, "ur2m", hr);
+      const cashier = await addUser(boss, "ur2c", "member");
+
+      // Con «usuarios.administrar» crea cajeros, pero no administradores, ni toca al dueño ni su propio acceso.
+      const newAdmin = { name: "Nuevo", email: `ur2n-${tag}@example.com`, password, access: "admin" };
+      expect((await post("/v1/users", newAdmin, manager.cookie)).status).toBe(403);
+      expect((await patch(`/v1/users/${boss.userId}`, { access: "member" }, manager.cookie)).status).toBe(403);
+      expect((await del(`/v1/users/${boss.userId}`, manager.cookie)).status).toBe(403);
+      expect((await patch(`/v1/users/${manager.userId}`, { access: "admin" }, manager.cookie)).status).toBe(403);
+      expect((await patch(`/v1/users/${cashier.userId}`, { access: "admin" }, manager.cookie)).status).toBe(403);
+      // Su propio nombre sí lo cambia.
+      expect((await patch(`/v1/users/${manager.userId}`, { name: "Gerente" }, manager.cookie)).status).toBe(204);
+
+      // El dueño sí da acceso de administrador, y a ese administrador ya no lo toca quien no lo es.
+      expect((await patch(`/v1/users/${cashier.userId}`, { access: "admin" }, boss.cookie)).status).toBe(204);
+      expect((await patch(`/v1/users/${cashier.userId}`, { access: "member" }, manager.cookie)).status).toBe(403);
+      expect((await json(await get("/v1/me", cashier.cookie))).access.permissions).toContain("fiscal.configurar");
+      // Correo repetido: no. Un administrador no quita al dueño.
+      const dup = { name: "Dup", email: cashier.email, password, access: "member" };
+      expect((await post("/v1/users", dup, boss.cookie)).status).toBe(409);
+      expect((await del(`/v1/users/${boss.userId}`, cashier.cookie)).status).toBe(403);
+
+      // Nueva contraseña: la anterior deja de servir y sus sesiones se cierran.
+      expect((await patch(`/v1/users/${cashier.userId}`, { password: "clave-renovada-789" }, boss.cookie)).status).toBe(204);
+      expect((await get("/v1/me", cashier.cookie)).status).toBe(401);
+      expect((await post("/api/auth/sign-in/email", { email: cashier.email, password })).status).toBe(401);
+      await login(cashier.email, "clave-renovada-789", boss.orgId);
+
+      // Quitarlo le cierra la sesión y lo saca de la lista; después se puede volver a agregar.
+      expect((await del(`/v1/users/${cashier.userId}`, boss.cookie)).status).toBe(204);
+      const list = (await json(await get("/v1/users", boss.cookie))).data.map((u: Json) => u.email);
+      expect(list).not.toContain(cashier.email);
+      expect(list).toContain(manager.email);
+      await addUser(boss, "ur2c", "member");
+    });
+
+    it("el súper admin es invisible y está protegido; solo él enciende o apaga módulos", async () => {
+      const boss = await owner("ur3");
+      const sa = await superAdmin(boss.orgId, "ur3s");
+
+      const ids = async (cookie: string) => (await json(await get("/v1/users", cookie))).data.map((u: Json) => u.userId);
+      expect(await ids(boss.cookie)).not.toContain(sa.userId);
+      expect(await ids(sa.cookie)).toContain(sa.userId);
+      expect((await patch(`/v1/users/${sa.userId}`, { password: "clave-robada-12345" }, boss.cookie)).status).toBe(404);
+      expect((await del(`/v1/users/${sa.userId}`, boss.cookie)).status).toBe(404);
+      const saMember = await prisma.member.findFirstOrThrow({ where: { userId: sa.userId, organizationId: boss.orgId } });
+      const remove = { memberIdOrEmail: saMember.id, organizationId: boss.orgId };
+      expect((await post("/api/auth/organization/remove-member", remove, boss.cookie)).status).toBe(403);
+      const demote = { memberId: saMember.id, role: "member", organizationId: boss.orgId };
+      expect((await post("/api/auth/organization/update-member-role", demote, boss.cookie)).status).toBe(403);
+
+      // Módulos: el dueño no los cambia; el súper admin sí, y los apagados desaparecen para todos.
+      expect((await put("/v1/instance/modules", { modules: ["caja"] }, boss.cookie)).status).toBe(403);
+      const changed = await put("/v1/instance/modules", { modules: ["caja", "inventario", "caja"] }, sa.cookie);
+      expect((await json(changed)).data.modules).toEqual(["inventario", "caja"]);
+      expect((await json(await get("/v1/instance/modules", boss.cookie))).data.modules).toEqual(["inventario", "caja"]);
+      const off = [
+        "/v1/restaurant/tables",
+        "/v1/purchases",
+        "/v1/suppliers",
+        "/v1/received",
+        `/v1/reports/purchases?${range}`,
+        "/v1/api/keys",
+        "/v1/certification/result/x",
+      ];
+      for (const path of off) {
+        expect((await get(path, boss.cookie)).status, path).toBe(403);
+        expect((await get(path, sa.cookie)).status, path).toBe(403);
+      }
+      expect((await get("/v1/inventory/settings", boss.cookie)).status).toBe(200);
+      const me = (await json(await get("/v1/me", boss.cookie))).access;
+      expect(me.modules).toEqual(["inventario", "caja"]);
+      expect(me.permissions).not.toContain("compras.gestionar");
+      expect(me.permissions).toContain("inventario.ajustar");
+
+      // La API de emisión con llave también se apaga con su módulo.
+      expect((await put("/v1/instance/modules", { modules: ["api"] }, sa.cookie)).status).toBe(200);
+      const key = (await json(await post("/v1/api/keys", { name: "ERP" }, boss.cookie))).data.key as string;
+      const byKey = () => call("/ecf-api/v1/documentos/E320000000001", { headers: { authorization: `Bearer ${key}` } });
+      expect((await byKey()).status).toBe(404);
+      expect((await put("/v1/instance/modules", { modules: [] }, sa.cookie)).status).toBe(200);
+      expect((await byKey()).status).toBe(403);
+    });
+
+    it("instance:init crea la empresa, el súper admin, el dueño y roles de ejemplo, y repetirlo no cambia nada", async () => {
+      const input = readInstanceInput({
+        INSTANCE_COMPANY_NAME: "Colmado Prueba",
+        SUPERADMIN_EMAIL: `ui-sa-${tag}@example.com`,
+        SUPERADMIN_PASSWORD: "clave-del-proveedor-1",
+        ADMIN_EMAIL: `UI-Dueno-${tag}@Example.com`,
+        ADMIN_PASSWORD: "clave-del-dueno-123",
+        INSTANCE_MODULES: "caja, inventario",
+      });
+      const first = await initInstance(prisma, input);
+      createdOrgs.push(first.organization.id);
+      const users = await prisma.user.findMany({
+        where: { email: { in: [input.SUPERADMIN_EMAIL, input.ADMIN_EMAIL] } },
+        select: { id: true, email: true, isSuperAdmin: true },
+      });
+      createdUsers.push(...users.map((u) => u.id));
+      expect(first).toMatchObject({ organization: { created: true }, superAdmin: { created: true }, admin: { created: true } });
+      expect(users.find((u) => u.email === `ui-dueno-${tag}@example.com`)?.isSuperAdmin).toBe(false);
+      expect(users.find((u) => u.email === input.SUPERADMIN_EMAIL)?.isSuperAdmin).toBe(true);
+
+      // Los dos entran con su contraseña; el dueño ve los roles de ejemplo y solo los módulos pedidos.
+      const ownerCookie = await login(input.ADMIN_EMAIL, input.ADMIN_PASSWORD, first.organization.id);
+      const me = (await json(await get("/v1/me", ownerCookie))).access;
+      expect(me).toMatchObject({ role: "owner", isSuperAdmin: false, modules: ["inventario", "caja"] });
+      const starter = (await json(await get("/v1/roles", ownerCookie))).data.map((r: Json) => r.name);
+      expect(starter).toEqual(["Cajero", "Contador", "Mesero", "Recepción", "Supervisor"]);
+      expect((await json(await get("/v1/users", ownerCookie))).data.map((u: Json) => u.email)).toEqual([input.ADMIN_EMAIL]);
+      const saCookie = await login(input.SUPERADMIN_EMAIL, input.SUPERADMIN_PASSWORD, first.organization.id);
+      expect((await json(await get("/v1/me", saCookie))).access.isSuperAdmin).toBe(true);
+
+      // Repetirlo (cada arranque del contenedor) no crea nada ni cambia contraseñas o módulos.
+      await put("/v1/instance/modules", { modules: ["caja"] }, saCookie);
+      const again = await initInstance(prisma, { ...input, ADMIN_PASSWORD: "otra-clave-distinta-9" });
+      expect(again).toMatchObject({
+        organization: { id: first.organization.id, created: false },
+        superAdmin: { created: false },
+        admin: { created: false },
+      });
+      expect((await json(await get("/v1/instance/modules", ownerCookie))).data.modules).toEqual(["caja"]);
+      await login(input.ADMIN_EMAIL, input.ADMIN_PASSWORD, first.organization.id);
+
+      expect(() => readInstanceInput({ ...input, INSTANCE_MODULES: "caja,magia" } as never)).toThrow(/magia/);
+      expect(() => readInstanceInput({ ...input, ADMIN_EMAIL: input.SUPERADMIN_EMAIL, INSTANCE_MODULES: "" } as never)).toThrow(
+        /distintos/,
+      );
+    });
+
+    it("sin registro público nadie se registra ni crea empresas, salvo el súper admin", async () => {
+      const closedEnv = { ...env, PUBLIC_SIGNUP: "false" as const };
+      const closed = createApp({ env: closedEnv, prisma, auth: createAuth(prisma, closedEnv), logger: createLogger(env) });
+      const req = (path: string, body: unknown, cookie?: string) =>
+        closed.request(path, {
+          method: "POST",
+          body: JSON.stringify(body),
+          headers: { origin, "content-type": "application/json", ...(cookie ? { cookie } : {}) },
+        });
+      const email = `ur4-${tag}@example.com`;
+      expect((await req("/api/auth/sign-up/email", { name: "Nadie", email, password })).status).not.toBe(200);
+      expect(await prisma.user.count({ where: { email } })).toBe(0);
+
+      // Alguien que ya tiene cuenta tampoco crea empresas…
+      const u = await signUp("ur4u");
+      expect((await req("/api/auth/organization/create", { name: "Pirata", slug: `ur4p-${tag}` }, u.cookie)).status).toBe(403);
+      // …pero el súper admin sí.
+      await prisma.user.update({ where: { id: u.userId }, data: { isSuperAdmin: true } });
+      const ok = await req("/api/auth/organization/create", { name: "Cliente nuevo", slug: `ur4c-${tag}` }, u.cookie);
+      expect(ok.status).toBe(200);
+      createdOrgs.push((await json(ok)).id);
     });
   });
 });

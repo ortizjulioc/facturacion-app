@@ -1,3 +1,4 @@
+import { hasPermission } from "../middleware/tenant";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -22,7 +23,6 @@ const conflict = (message: string) => new HTTPException(409, { message });
 
 /** Lo que una caja puede emitir sin conexión: ventas y notas de crédito (devoluciones). */
 const SALES_TYPES = ["E31", "E32", "E34"] as const;
-const isAdmin = (role: string) => role.split(",").some((r) => ["owner", "admin"].includes(r.trim()));
 
 // ───────────── Catálogo ─────────────
 
@@ -214,7 +214,7 @@ export const sync = new Hono<AppEnv>()
   // Certificado digital de la empresa para que la caja firme sin conexión. Solo lo recibe un administrador (la sesión
   // con la que se configuró la caja): es una llave privada. `version` es la que la caja ya tiene.
   .get("/certificate", zv("query", z.object({ version: z.string().max(64).optional() })), async (c) => {
-    if (!isAdmin(c.get("role"))) throw new HTTPException(403, { message: "Solo un administrador puede bajar el certificado a la caja" });
+    if (!hasPermission(c.get("permissions"), "caja.certificado")) throw new HTTPException(403, { message: "Solo quien configura la caja puede bajar el certificado" });
     const { version } = c.req.valid("query");
     const organizationId = c.get("organizationId");
     const out = await c.get("run")(async (tx) => {
@@ -293,7 +293,7 @@ export const sync = new Hono<AppEnv>()
   .get("/cashiers", async (c) => {
     const { prisma } = c.get("deps");
     const organizationId = c.get("organizationId");
-    const admin = isAdmin(c.get("role"));
+    const admin = hasPermission(c.get("permissions"), "caja.certificado", "usuarios.administrar");
     const [members, pinRows] = await Promise.all([
       prisma.member.findMany({
         where: { organizationId, ...(admin ? {} : { userId: c.get("user").id }) },

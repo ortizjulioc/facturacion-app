@@ -10,6 +10,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { CircleAlert, CircleCheck } from "lucide-react";
 import { Button, Input, Modal } from "./ui";
 
 type ConfirmOptions = {
@@ -132,13 +133,18 @@ export function DialogProvider({ children }: { children: ReactNode }) {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`pointer-events-auto rounded-md px-4 py-3 text-sm shadow-lg ${
+            className={`pointer-events-auto flex items-start gap-2.5 rounded-xl px-4 py-3 text-sm shadow-pop ring-1 ${
               t.tone === "error"
-                ? "bg-red-600 text-white"
-                : "bg-foreground text-background"
+                ? "bg-red-600 text-white ring-red-700"
+                : "bg-ink-900 text-ink-200 ring-ink-700"
             }`}
           >
-            {t.message}
+            {t.tone === "error" ? (
+              <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            ) : (
+              <CircleCheck className="mt-0.5 size-4 shrink-0 text-larimar-400" aria-hidden />
+            )}
+            <span className="text-white">{t.message}</span>
           </div>
         ))}
       </div>

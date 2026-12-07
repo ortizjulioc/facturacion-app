@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { EXPENSE_TYPES, fromCents } from "@facturacion/core";
 import { zv } from "../lib/validator";
 import { KIND_LABELS, type PurchaseKindValue } from "../lib/purchases";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 import { rangeQuery } from "./reports";
 
@@ -25,7 +25,7 @@ const PAYMENT_LABELS: Record<string, string> = {
 };
 
 export const purchaseReports = new Hono<AppEnv>()
-  .use("*", requireRole("owner", "admin"))
+  .use("*", requirePermission("reportes.ver"))
   .get("/purchases", zv("query", rangeQuery), async (c) => {
     const { from, to, groupBy } = c.req.valid("query");
     const unit = groupBy === "month" ? "month" : "day";

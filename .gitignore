@@ -40,3 +40,6 @@ npm-debug.log*
 
 # Salida del prototipo contra TesteCF (XML firmados, respuestas, números usados)
 testecf-out/
+
+# credenciales de la sesión de WhatsApp en desarrollo (services/whatsapp con AUTH_DIR=./.auth)
+services/whatsapp/.auth/

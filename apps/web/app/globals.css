@@ -1,28 +1,147 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/*
+ * Sistema visual «Larimar y tinta».
+ * - Tinta: azul-negro profundo del sidebar y del texto (el sello de la DGII, la tinta del recibo).
+ * - Larimar: el azul de la piedra dominicana, único color de acento (acciones, foco, sección activa).
+ * - Papel: fondo frío y claro; las superficies (tablas, tarjetas, diálogos) van en blanco.
+ * El tema se elige con data-theme en <html> (lo fija un script antes de pintar; ver app/layout.tsx).
+ */
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --background: oklch(0.972 0.006 220);
+  --surface: oklch(1 0 0);
+  --surface-muted: oklch(0.955 0.007 220);
+  --foreground: oklch(0.205 0.03 240);
+  --line: oklch(0.905 0.01 222);
+  --primary: oklch(0.5 0.105 225);
+  --primary-hover: oklch(0.44 0.1 228);
+  --primary-foreground: oklch(0.99 0.005 220);
+  --primary-soft: oklch(0.94 0.035 215);
+  --primary-soft-foreground: oklch(0.38 0.09 230);
+  --ring: oklch(0.6 0.12 222);
+  --shadow-color: 230 30% 20%;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --background: oklch(0.172 0.018 240);
+  --surface: oklch(0.205 0.02 238);
+  --surface-muted: oklch(0.235 0.02 238);
+  --foreground: oklch(0.945 0.008 220);
+  --line: oklch(0.29 0.02 236);
+  --primary: oklch(0.78 0.11 215);
+  --primary-hover: oklch(0.84 0.1 212);
+  --primary-foreground: oklch(0.2 0.04 235);
+  --primary-soft: oklch(0.3 0.055 225);
+  --primary-soft-foreground: oklch(0.86 0.08 212);
+  --ring: oklch(0.78 0.11 215);
+  --shadow-color: 240 50% 3%;
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-line: var(--line);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-foreground: var(--primary-soft-foreground);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-onest), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-bricolage), var(--font-onest), ui-sans-serif, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@theme {
+  /* Grises fríos con un toque de azul tinta: todas las pantallas que usan zinc-* los heredan. */
+  --color-zinc-50: oklch(0.976 0.005 220);
+  --color-zinc-100: oklch(0.952 0.007 220);
+  --color-zinc-200: oklch(0.905 0.01 222);
+  --color-zinc-300: oklch(0.845 0.014 224);
+  --color-zinc-400: oklch(0.7 0.02 228);
+  --color-zinc-500: oklch(0.545 0.022 230);
+  --color-zinc-600: oklch(0.45 0.024 232);
+  --color-zinc-700: oklch(0.37 0.024 234);
+  --color-zinc-800: oklch(0.29 0.02 236);
+  --color-zinc-900: oklch(0.235 0.02 238);
+  --color-zinc-950: oklch(0.172 0.018 240);
+
+  /* Tinta: el sidebar (igual en ambos temas). */
+  --color-ink-950: oklch(0.155 0.025 245);
+  --color-ink-900: oklch(0.195 0.03 243);
+  --color-ink-800: oklch(0.255 0.032 240);
+  --color-ink-700: oklch(0.34 0.03 238);
+  --color-ink-400: oklch(0.68 0.025 230);
+  --color-ink-200: oklch(0.88 0.012 225);
+  --color-larimar-300: oklch(0.83 0.1 212);
+  --color-larimar-400: oklch(0.76 0.115 215);
+  --color-larimar-500: oklch(0.66 0.12 220);
+
+  --shadow-card: 0 1px 2px hsl(var(--shadow-color) / 0.06), 0 1px 1px hsl(var(--shadow-color) / 0.04);
+  --shadow-pop: 0 12px 32px -8px hsl(var(--shadow-color) / 0.22), 0 2px 6px hsl(var(--shadow-color) / 0.08);
+}
+
+@layer base {
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  /* Cifras alineadas en tablas y montos. */
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--primary);
+  }
+
+  ::selection {
+    background: var(--primary-soft);
+    color: var(--primary-soft-foreground);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* Cambio de tema suave solo en los colores (y nada si la persona pide menos movimiento). */
+html.theme-switching * {
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 200ms ease !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html.theme-switching * {
+    transition: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Al imprimir un comprobante solo se muestra el documento. */
@@ -41,8 +160,23 @@ body {
   .no-print {
     display: none !important;
   }
+  /* El papel siempre sale en claro: el script de tema pasa a claro en beforeprint (ver lib/theme.ts). */
+  :root,
+  [data-theme] {
+    color-scheme: light;
+    --background: #fff;
+    --surface: #fff;
+    --surface-muted: #f4f4f5;
+    --foreground: #000;
+    --line: #d4d4d8;
+  }
   body {
     background: #fff;
     color: #000;
+  }
+  .print-plain {
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
   }
 }

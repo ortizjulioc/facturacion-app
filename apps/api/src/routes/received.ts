@@ -9,7 +9,7 @@ import { planPurchase, registerPurchase } from "../lib/received-purchase";
 import { decide, formatDmyUtc, ReceiverError, resendApproval } from "../lib/receiver";
 import { listQuery, pageOf, uuidParam } from "../lib/schemas";
 import { zv } from "../lib/validator";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 type Row = Prisma.ReceivedDocumentGetPayload<object>;
@@ -107,7 +107,7 @@ export const received = new Hono<AppEnv>()
     });
   })
   // Aprueba o rechaza comercialmente: se firma la respuesta y se entrega al emisor y a la DGII.
-  .post("/:id/decision", requireRole("owner", "admin"), zv("param", uuidParam), zv("json", body), async (c) => {
+  .post("/:id/decision", requirePermission("compras.gestionar"), zv("param", uuidParam), zv("json", body), async (c) => {
     const { id } = c.req.valid("param");
     const input = c.req.valid("json");
     const deps = c.get("deps");
@@ -124,7 +124,7 @@ export const received = new Hono<AppEnv>()
     }
   })
   // Cómo quedaría la compra que sale de este e-CF (proveedor, líneas, impuestos y productos reconocidos).
-  .get("/:id/purchase-plan", requireRole("owner", "admin"), zv("param", uuidParam), zv("query", z.object({ branchId: z.uuid().optional() })), async (c) => {
+  .get("/:id/purchase-plan", requirePermission("compras.gestionar"), zv("param", uuidParam), zv("query", z.object({ branchId: z.uuid().optional() })), async (c) => {
     const { branchId } = c.req.valid("query");
     const data = await c.get("run")(async (tx) => {
       const { plan } = await planPurchase(tx, c.req.valid("param").id, { branchId: branchId ?? null });
@@ -134,7 +134,7 @@ export const received = new Hono<AppEnv>()
     return c.json({ data });
   })
   // Registra este e-CF como compra: crea el proveedor si falta, arma las líneas con su ITBIS y da entrada al inventario.
-  .post("/:id/purchase", requireRole("owner", "admin"), zv("param", uuidParam), zv("json", purchaseBody), async (c) => {
+  .post("/:id/purchase", requirePermission("compras.gestionar"), zv("param", uuidParam), zv("json", purchaseBody), async (c) => {
     const { id } = c.req.valid("param");
     const input = c.req.valid("json");
     const organizationId = c.get("organizationId");
@@ -153,7 +153,7 @@ export const received = new Hono<AppEnv>()
     return c.json({ data: { purchase: purchaseDto(result.purchase), received: receivedDto(result.received) } }, 201);
   })
   // Reintenta entregar una respuesta cuya entrega falló.
-  .post("/:id/resend", requireRole("owner", "admin"), zv("param", uuidParam), async (c) => {
+  .post("/:id/resend", requirePermission("compras.gestionar"), zv("param", uuidParam), async (c) => {
     const deps = c.get("deps");
     try {
       const row = await resendApproval(

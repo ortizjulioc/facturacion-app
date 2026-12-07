@@ -28,7 +28,8 @@ const KINDS = [
 
 export function ComprasView() {
   const router = useRouter();
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("compras.gestionar");
   const [search, setSearch] = useState("");
   const q = useDebounced(search.trim());
   const [page, setPage] = useState(1);
@@ -70,7 +71,7 @@ export function ComprasView() {
         actions={
           <Link
             href="/panel/compras/nueva"
-            className="inline-flex items-center rounded-md bg-foreground px-3.5 py-2 text-sm font-medium text-background hover:opacity-90"
+            className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg bg-primary px-3.5 py-2 text-sm font-medium whitespace-nowrap text-primary-foreground shadow-card transition-colors hover:bg-primary-hover"
           >
             Nueva compra
           </Link>

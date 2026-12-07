@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Button, ErrorNote } from "@/components/ui";
+import { Button, ErrorNote, buttonStyles } from "@/components/ui";
+import { PUBLIC_SIGNUP } from "@/lib/signup";
 import { authClient } from "@/lib/api";
+import { AuthLayout } from "@/components/auth-layout";
 
 export function InvitationView({ id }: { id: string }) {
   const router = useRouter();
@@ -39,8 +41,9 @@ export function InvitationView({ id }: { id: string }) {
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-6 px-6 py-16">
-      <h1 className="text-2xl font-semibold">Invitación a una empresa</h1>
+    <AuthLayout>
+      <div className="flex flex-col gap-6">
+      <h1 className="text-3xl font-semibold tracking-tight">Invitación a una empresa</h1>
       {isPending ? (
         <p className="text-sm text-zinc-500">Cargando…</p>
       ) : session ? (
@@ -69,19 +72,22 @@ export function InvitationView({ id }: { id: string }) {
           <div className="flex gap-3">
             <Link
               href={`/login?next=${encodeURIComponent(next)}`}
-              className="rounded-md bg-foreground px-5 py-2.5 text-sm font-medium text-background"
+              className={buttonStyles("primary")}
             >
               Iniciar sesión
             </Link>
-            <Link
-              href={`/registro?next=${encodeURIComponent(next)}`}
-              className="rounded-md border border-zinc-300 px-5 py-2.5 text-sm font-medium dark:border-zinc-700"
-            >
-              Crear cuenta
-            </Link>
+            {PUBLIC_SIGNUP && (
+              <Link
+                href={`/registro?next=${encodeURIComponent(next)}`}
+                className={buttonStyles("secondary")}
+              >
+                Crear cuenta
+              </Link>
+            )}
           </div>
         </>
       )}
-    </main>
+      </div>
+    </AuthLayout>
   );
 }

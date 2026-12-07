@@ -4,7 +4,7 @@ import { zv } from "../lib/validator";
 import { z } from "zod";
 import { auditEntry } from "../lib/audit";
 import { uuidParam } from "../lib/schemas";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 const createTerminal = z.object({
@@ -24,7 +24,7 @@ const updateTerminal = z.object({
   active: z.boolean().optional(),
 });
 
-const canWrite = requireRole("owner", "admin");
+const canWrite = requirePermission("sucursales.administrar");
 
 export const terminals = new Hono<AppEnv>()
   .get("/", async (c) => {

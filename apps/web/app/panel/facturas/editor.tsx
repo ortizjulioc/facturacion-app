@@ -382,7 +382,7 @@ function EditorForm({
       />
 
       {/* Encabezado */}
-      <section className="grid gap-4 rounded-lg border border-zinc-200 p-4 md:grid-cols-4 dark:border-zinc-800">
+      <section className="grid gap-4 rounded-xl border border-zinc-200 bg-surface shadow-card p-4 md:grid-cols-4 dark:border-zinc-800">
         <Field label="Tipo de comprobante" className="md:col-span-2">
           <Select
             value={type}
@@ -713,7 +713,7 @@ function EditorForm({
         </div>
         {/* El e-CF declara una sola vez si los precios incluyen ITBIS (IndicadorMontoGravado): se avisa antes de emitir. */}
         {new Set(lines.map((l) => l.priceIncludesTax)).size > 1 && (
-          <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
             Hay líneas con el precio con ITBIS incluido y otras sin incluir. La DGII exige que todo el comprobante use la
             misma forma: marca o desmarca «Precio con impuesto incluido» en todas las líneas para poder emitirlo.
           </p>
@@ -813,7 +813,7 @@ function EditorForm({
         </section>
 
         {/* Totales */}
-        <section className="space-y-2 rounded-lg border border-zinc-200 p-4 text-sm tabular-nums dark:border-zinc-800">
+        <section className="space-y-2 rounded-xl border border-zinc-200 bg-surface shadow-card p-4 text-sm tabular-nums dark:border-zinc-800">
           <Row label="Subtotal" value={preview?.subtotal} currency={effectiveCurrency} />
           {preview && preview.totalDiscount > 0n && (
             <Row
@@ -1002,7 +1002,7 @@ export function ProductPicker({ onPick }: { onPick: (p: PickedProduct) => void }
       />
       {scanError && <p className="mt-1 text-sm text-red-600">{scanError}</p>}
       {q.trim() && list.length > 0 && (
-        <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-md border border-zinc-200 bg-background shadow-lg dark:border-zinc-800">
+        <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-zinc-200 bg-surface shadow-pop dark:border-zinc-800">
           {list.map((p) => (
             <li key={p.id}>
               <button
@@ -1063,7 +1063,7 @@ function CustomerPicker({
 
   if (value) {
     return (
-      <div className="flex items-center justify-between gap-2 rounded-md border border-zinc-300 px-3 py-2 text-sm font-normal dark:border-zinc-700">
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-sm font-normal dark:border-zinc-700">
         <span className="truncate">{label}</span>
         <button
           type="button"
@@ -1093,7 +1093,7 @@ function CustomerPicker({
         onChange={(e) => setQ(e.target.value)}
       />
       {q.trim() && (
-        <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-md border border-zinc-200 bg-background text-sm font-normal shadow-lg dark:border-zinc-800">
+        <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-zinc-200 bg-surface text-sm font-normal shadow-pop dark:border-zinc-800">
           {list.map((c) => {
             const doc =
               c.documentType && c.documentNumber

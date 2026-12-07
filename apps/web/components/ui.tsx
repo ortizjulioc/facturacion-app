@@ -1,34 +1,21 @@
 "use client";
 
+import { CircleAlert, X } from "lucide-react";
 import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
+import { buttonStyles, cx, type ButtonVariant } from "@/lib/styles";
 
-const cx = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(" ");
+export { buttonStyles, type ButtonVariant };
 
 export function Button({
   variant = "primary",
   className,
   ...props
-}: ComponentProps<"button"> & { variant?: "primary" | "secondary" | "danger" | "ghost" }) {
-  const styles = {
-    primary: "bg-foreground text-background hover:opacity-90",
-    secondary: "border border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900",
-    danger: "bg-red-600 text-white hover:bg-red-700",
-    ghost: "hover:bg-zinc-100 dark:hover:bg-zinc-900",
-  }[variant];
-  return (
-    <button
-      {...props}
-      className={cx(
-        "inline-flex items-center justify-center gap-2 rounded-md px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50",
-        styles,
-        className,
-      )}
-    />
-  );
+}: ComponentProps<"button"> & { variant?: ButtonVariant }) {
+  return <button {...props} className={buttonStyles(variant, className)} />;
 }
 
 const inputStyles =
-  "w-full rounded-md border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-zinc-500 focus:ring-2 focus:ring-zinc-500/20 dark:border-zinc-700";
+  "w-full min-h-9 rounded-lg border border-zinc-300 bg-surface px-3 py-2 text-sm shadow-card outline-none transition-colors placeholder:text-zinc-400 hover:border-zinc-400 focus:border-primary focus:ring-3 focus:ring-primary/20 disabled:opacity-60 dark:border-zinc-700 dark:hover:border-zinc-600 dark:placeholder:text-zinc-500";
 
 export function Input({ className, ...props }: ComponentProps<"input">) {
   return <input {...props} className={cx(inputStyles, className)} />;
@@ -54,18 +41,18 @@ export function Field({
   className?: string;
 }) {
   return (
-    <label className={cx("flex flex-col gap-1.5 text-sm font-medium", className)}>
+    <label className={cx("flex flex-col gap-1.5 text-sm font-medium text-zinc-800 dark:text-zinc-200", className)}>
       {label}
       {children}
-      {hint && <span className="text-xs font-normal text-zinc-500">{hint}</span>}
+      {hint && <span className="text-xs leading-relaxed font-normal text-zinc-500 dark:text-zinc-400">{hint}</span>}
     </label>
   );
 }
 
 export function Checkbox({ label, ...props }: ComponentProps<"input"> & { label: string }) {
   return (
-    <label className="flex items-center gap-2 text-sm">
-      <input type="checkbox" {...props} className="h-4 w-4 rounded border-zinc-300" />
+    <label className="flex items-center gap-2.5 text-sm">
+      <input type="checkbox" {...props} className="size-4 shrink-0 rounded border-zinc-300" />
       {label}
     </label>
   );
@@ -75,16 +62,23 @@ export function Badge({
   tone = "neutral",
   children,
 }: {
-  tone?: "neutral" | "success" | "warning";
+  tone?: "neutral" | "success" | "warning" | "danger" | "info";
   children: ReactNode;
 }) {
   const tones = {
-    neutral: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
-    success: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
-    warning: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+    neutral: "bg-zinc-100 text-zinc-700 ring-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700",
+    success: "bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-900",
+    warning: "bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-900",
+    danger: "bg-red-50 text-red-700 ring-red-200 dark:bg-red-950/60 dark:text-red-300 dark:ring-red-900",
+    info: "bg-primary-soft text-primary-soft-foreground ring-primary/25",
   }[tone];
   return (
-    <span className={cx("inline-block rounded-full px-2 py-0.5 text-xs font-medium", tones)}>
+    <span
+      className={cx(
+        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset",
+        tones,
+      )}
+    >
       {children}
     </span>
   );
@@ -116,14 +110,18 @@ export function Modal({
       ref={ref}
       onClose={onClose}
       onClick={(e) => e.target === ref.current && onClose()}
-      className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-line bg-surface p-0 text-foreground shadow-pop backdrop:bg-ink-950/55 backdrop:backdrop-blur-[2px]"
     >
       {open && (
-        <div className="space-y-4 p-6">
+        <div className="space-y-5 p-6">
           <div className="flex items-start justify-between gap-4">
-            <h2 className="text-lg font-semibold">{title}</h2>
-            <button onClick={onClose} aria-label="Cerrar" className="text-zinc-500 hover:text-foreground">
-              ✕
+            <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
+            <button
+              onClick={onClose}
+              aria-label="Cerrar"
+              className="-m-1.5 rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800"
+            >
+              <X className="size-5" aria-hidden />
             </button>
           </div>
           {children}
@@ -136,14 +134,18 @@ export function Modal({
 export function ErrorNote({ message }: { message: string | null | undefined }) {
   if (!message) return null;
   return (
-    <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
-      {message}
+    <p
+      role="alert"
+      className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200"
+    >
+      <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <span>{message}</span>
     </p>
   );
 }
 
 export function EmptyState({ children }: { children: ReactNode }) {
-  return <p className="px-4 py-10 text-center text-sm text-zinc-500">{children}</p>;
+  return <p className="px-4 py-12 text-center text-sm text-zinc-500 dark:text-zinc-400">{children}</p>;
 }
 
 export function PageHeader({
@@ -156,12 +158,14 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="flex flex-wrap items-start justify-between gap-4">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        {description && <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{description}</p>}
+    <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+      <div className="min-w-0">
+        <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight md:text-[2rem]">{title}</h1>
+        {description && (
+          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">{description}</p>
+        )}
       </div>
-      {actions && <div className="flex gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </header>
   );
 }
@@ -197,8 +201,19 @@ export function Pagination({
 }
 
 export const tableStyles = {
-  wrapper: "overflow-x-auto rounded-md border border-zinc-200 dark:border-zinc-800",
+  wrapper:
+    "overflow-x-auto rounded-xl border border-zinc-200 bg-surface shadow-card dark:border-zinc-800 [&_tbody_tr:last-child>td]:border-b-0",
   table: "w-full text-left text-sm",
-  th: "border-b border-zinc-200 bg-zinc-50 px-4 py-2.5 font-medium text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400",
-  td: "border-b border-zinc-100 px-4 py-3 dark:border-zinc-900",
+  th: "border-b border-zinc-200 bg-surface-muted px-4 py-2.5 text-xs font-semibold whitespace-nowrap text-zinc-600 dark:border-zinc-800 dark:text-zinc-400",
+  td: "border-b border-zinc-100 px-4 py-3 dark:border-zinc-800/70",
 };
+
+/** Bloque de contenido sobre el fondo de papel. */
+export function Card({ className, ...props }: ComponentProps<"section">) {
+  return (
+    <section
+      {...props}
+      className={cx("rounded-xl border border-zinc-200 bg-surface p-5 shadow-card dark:border-zinc-800", className)}
+    />
+  );
+}

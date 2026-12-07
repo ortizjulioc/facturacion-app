@@ -67,7 +67,7 @@ export function ModifierGroupsManager({ onChange }: { onChange?: () => void }) {
         <Button onClick={() => setEditing("new")}>Nuevo grupo</Button>
       </div>
       <ErrorNote message={groups.error ?? error} />
-      <ul className="divide-y divide-zinc-200 rounded-md border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+      <ul className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-surface shadow-card dark:divide-zinc-800 dark:border-zinc-800">
         {groups.data?.length === 0 && (
           <EmptyState>Aún no hay grupos. Crea uno, por ejemplo «Término de la carne» o «Extras».</EmptyState>
         )}

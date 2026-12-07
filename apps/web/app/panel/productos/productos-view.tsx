@@ -55,7 +55,9 @@ async function loadProducts(params: {
 }
 
 export function ProductosView() {
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const { can, hasModule } = usePanel();
+  const canManage = can("productos.editar");
   const { toast } = useDialogs();
   const [search, setSearch] = useState("");
   const q = useDebounced(search.trim());
@@ -114,9 +116,11 @@ export function ProductosView() {
               <Button variant="secondary" onClick={() => setCategoriesOpen(true)}>
                 Categorías
               </Button>
-              <Button variant="secondary" onClick={() => setModifiersOpen(true)}>
-                Modificadores
-              </Button>
+              {hasModule("restaurante") && (
+                <Button variant="secondary" onClick={() => setModifiersOpen(true)}>
+                  Modificadores
+                </Button>
+              )}
               <Button onClick={() => setEditing("new")}>Nuevo producto</Button>
             </>
           )
@@ -194,7 +198,7 @@ export function ProductosView() {
                 <td className={tableStyles.td}>{categoryName(p.categoryId)}</td>
                 <td className={tableStyles.td}>
                   <Badge>{TAX_LABELS[p.tax as TaxCode]}</Badge>
-                  {p.trackInventory && (
+                  {p.trackInventory && hasModule("inventario") && (
                     <span className="ml-1">
                       <Badge tone="success">Inventario</Badge>
                     </span>
@@ -296,13 +300,14 @@ const EMPTY_MENU: MenuConfig = { isCombo: false, modifierGroupIds: [], component
 /** Carga la configuración de restaurante del producto (modificadores y combo) antes de mostrar el formulario. */
 function ProductForm(props: { product: Product | null; categories: Category[]; onDone: () => void }) {
   const id = props.product?.id;
+  const resto = usePanel().hasModule("restaurante");
   const config = useQuery(
     useCallback(
       async (): Promise<MenuConfig> =>
-        id
+        id && resto
           ? (await unwrap(await api.v1.restaurant.products[":id"].menu.$get({ param: { id } }))).data
           : EMPTY_MENU,
-      [id],
+      [id, resto],
     ),
   );
   if (config.error) return <ErrorNote message={config.error} />;
@@ -322,6 +327,10 @@ function ProductFormBody({
   onDone: () => void;
 }) {
   const { toast } = useDialogs();
+  const { hasModule } = usePanel();
+  // Lo de restaurante e inventario solo se muestra si el módulo está encendido (sin tocar lo ya guardado).
+  const resto = hasModule("restaurante");
+  const withStock = hasModule("inventario");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [track, setTrack] = useState(product?.trackInventory ?? false);
@@ -332,8 +341,8 @@ function ProductFormBody({
   const groups = useQuery(
     useCallback(
       async () =>
-        (await unwrap(await api.v1.restaurant["modifier-groups"].$get({ query: {} }))).data,
-      [],
+        resto ? (await unwrap(await api.v1.restaurant["modifier-groups"].$get({ query: {} }))).data : [],
+      [resto],
     ),
   );
   const candidates = useQuery(
@@ -364,8 +373,8 @@ function ProductFormBody({
       unit: text("unit") || "UND",
       priceIncludesTax: f.get("priceIncludesTax") === "on",
       allowsDecimals: f.get("allowsDecimals") === "on",
-      prepStation: text("prepStation") as "NONE" | "KITCHEN" | "BAR",
-      course: Number(text("course")) || 1,
+      prepStation: (text("prepStation") || product?.prepStation || "NONE") as "NONE" | "KITCHEN" | "BAR",
+      course: Number(text("course")) || product?.course || 1,
       trackInventory: track,
       minStock: track ? text("minStock").replace(",", ".") || "0" : "0",
     };
@@ -383,7 +392,7 @@ function ProductFormBody({
         sameSet(groupIds, menu.modifierGroupIds) &&
         JSON.stringify(components.map((k) => [k.productId, k.quantity])) ===
           JSON.stringify(menu.components.map((k) => [k.productId, k.quantity]));
-      if (!same) {
+      if (resto && !same) {
         await expectOk(
           await api.v1.restaurant.products[":id"].menu.$put({
             param: { id },
@@ -464,7 +473,7 @@ function ProductFormBody({
         label="Se vende por peso o fracciones (acepta decimales)"
         defaultChecked={product?.allowsDecimals ?? false}
       />
-      <div className="space-y-3 rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+      <div className={`space-y-3 rounded-lg border border-zinc-200 p-3 dark:border-zinc-800 ${withStock ? "" : "hidden"}`}>
         <Checkbox
           label="Controlar inventario (se descuenta al emitir una factura)"
           checked={track}
@@ -483,7 +492,7 @@ function ProductFormBody({
           </Field>
         )}
       </div>
-      <div className="space-y-3 rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+      <div className={`space-y-3 rounded-lg border border-zinc-200 p-3 dark:border-zinc-800 ${resto ? "" : "hidden"}`}>
         <p className="text-sm font-medium">Restaurante</p>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Estación de preparación" hint="A dónde va el pedido al enviarlo">
@@ -623,7 +632,7 @@ function CategoriesManager({
         <Button>Agregar</Button>
       </form>
       <ErrorNote message={error} />
-      <ul className="divide-y divide-zinc-200 rounded-md border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+      <ul className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-surface shadow-card dark:divide-zinc-800 dark:border-zinc-800">
         {categories.length === 0 && <EmptyState>Sin categorías.</EmptyState>}
         {categories.map((c) => (
           <li

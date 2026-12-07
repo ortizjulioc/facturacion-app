@@ -3,7 +3,7 @@ import { zv } from "../lib/validator";
 import { z } from "zod";
 import { auditEntry } from "../lib/audit";
 import { optionalText, uuidParam } from "../lib/schemas";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 const code = z
@@ -26,7 +26,7 @@ const updateBranch = z.object({
   active: z.boolean().optional(),
 });
 
-const canWrite = requireRole("owner", "admin");
+const canWrite = requirePermission("sucursales.administrar");
 
 export const branches = new Hono<AppEnv>()
   .get("/", async (c) => {

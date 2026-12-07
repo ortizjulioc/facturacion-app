@@ -308,7 +308,7 @@ function EditorForm({ init, onSaved }: { init: Init; onSaved: () => void }) {
         }
       />
 
-      <section className="grid gap-4 rounded-lg border border-zinc-200 p-4 md:grid-cols-4 dark:border-zinc-800">
+      <section className="grid gap-4 rounded-xl border border-zinc-200 bg-surface shadow-card p-4 md:grid-cols-4 dark:border-zinc-800">
         <Field label="Tipo de compra" className="md:col-span-2" hint={kindInfo.hint}>
           <Select
             value={kind}
@@ -618,7 +618,7 @@ function EditorForm({ init, onSaved }: { init: Init; onSaved: () => void }) {
           </Field>
         </section>
 
-        <section className="space-y-2 rounded-lg border border-zinc-200 p-4 text-sm tabular-nums dark:border-zinc-800">
+        <section className="space-y-2 rounded-xl border border-zinc-200 bg-surface shadow-card p-4 text-sm tabular-nums dark:border-zinc-800">
           <Row label="Subtotal" value={preview?.subtotal} currency={currency} />
           {preview && preview.totalDiscount > 0n && (
             <Row
@@ -763,7 +763,7 @@ function SupplierPicker({
 
   if (value) {
     return (
-      <div className="flex items-center justify-between gap-2 rounded-md border border-zinc-300 px-3 py-2 text-sm font-normal dark:border-zinc-700">
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-sm font-normal dark:border-zinc-700">
         <span className="truncate">{label}</span>
         <button
           type="button"
@@ -787,7 +787,7 @@ function SupplierPicker({
         onChange={(e) => setQ(e.target.value)}
       />
       {q.trim() && (
-        <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-md border border-zinc-200 bg-background text-sm font-normal shadow-lg dark:border-zinc-800">
+        <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-zinc-200 bg-surface text-sm font-normal shadow-pop dark:border-zinc-800">
           {list.map((s) => {
             const doc =
               s.documentType && s.documentNumber

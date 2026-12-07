@@ -16,7 +16,7 @@ import { auditEntry } from "../lib/audit";
 import { clientFor } from "../lib/fiscal";
 import { loadSigner } from "../lib/signing";
 import { zv } from "../lib/validator";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 /**
@@ -51,7 +51,7 @@ const invalid = (e: EcfError) => new InvalidFields(e.message.split("\n"));
 const dgiiFailure = (e: FiscalError) => new HTTPException(e.retryable ? 503 : 422, { message: `DGII: ${e.message}` });
 
 export const certification = new Hono<AppEnv>()
-  .use(requireRole("owner", "admin"))
+  .use(requirePermission("certificacion.usar"))
   .onError((err, c) => {
     if (err instanceof InvalidFields) return c.json({ error: err.message, issues: err.issues.map((message) => ({ path: [], message })) }, 422);
     throw err;

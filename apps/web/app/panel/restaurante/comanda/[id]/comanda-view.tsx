@@ -47,7 +47,7 @@ const ITEM_STATUS: Record<string, { label: string; tone: "neutral" | "success" |
 };
 
 const linkButton =
-  "inline-flex items-center justify-center rounded-md border border-zinc-300 px-3.5 py-2 text-sm font-medium transition hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900";
+  "inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-surface px-3.5 py-2 text-sm font-medium whitespace-nowrap shadow-card transition-colors hover:border-zinc-400 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:border-zinc-600 dark:hover:bg-zinc-800";
 
 export function ComandaView({ id }: { id: string }) {
   const router = useRouter();
@@ -229,7 +229,7 @@ export function ComandaView({ id }: { id: string }) {
 
       <ErrorNote message={order.error ?? error} />
       {o && !open && (
-        <p className="rounded-md bg-zinc-100 px-3 py-2 text-sm dark:bg-zinc-900">
+        <p className="rounded-lg bg-zinc-100 px-3 py-2 text-sm dark:bg-zinc-900">
           Esta comanda está {o.status === "CLOSED" ? "cerrada (cobrada)" : "cancelada"}
           {o.cancelReason ? `: ${o.cancelReason}` : ""}.
         </p>
@@ -246,7 +246,7 @@ export function ComandaView({ id }: { id: string }) {
           )}
 
           <section className="space-y-4">
-            <ul className="divide-y divide-zinc-200 rounded-md border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+            <ul className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-surface shadow-card dark:divide-zinc-800 dark:border-zinc-800">
               {top.length === 0 && <EmptyState>Aún no hay productos.</EmptyState>}
               {[...top]
                 .sort((a, b) => (showCourses ? a.course - b.course : 0))
@@ -268,7 +268,7 @@ export function ComandaView({ id }: { id: string }) {
                 ))}
             </ul>
 
-            <dl className="space-y-1 rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+            <dl className="space-y-1 rounded-xl border border-zinc-200 bg-surface shadow-card p-3 text-sm dark:border-zinc-800">
               <Row label="Subtotal" value={o.totals.subtotal} />
               <Row label="ITBIS" value={o.totals.tax} />
               <Row label="Total" value={o.totals.total} strong />
@@ -511,7 +511,7 @@ function ProductPicker({
             key={p.id}
             disabled={disabled}
             onClick={() => onPick(p)}
-            className="flex min-h-20 flex-col items-start justify-between rounded-lg border border-zinc-200 p-3 text-left text-sm transition hover:border-zinc-400 hover:shadow disabled:opacity-60 dark:border-zinc-800"
+            className="flex min-h-20 flex-col items-start justify-between rounded-xl border border-zinc-200 bg-surface shadow-card p-3 text-left text-sm transition hover:border-zinc-400 hover:shadow-pop disabled:opacity-60 dark:border-zinc-800"
           >
             <span className="font-medium">{p.name}</span>
             <span className="flex w-full flex-wrap items-center gap-1">
@@ -576,7 +576,7 @@ function ModifierDialog({
                     type="button"
                     aria-pressed={on}
                     onClick={() => toggle(g.id, m.id, g.maxSelect)}
-                    className={`rounded-md border px-3 py-1.5 text-sm transition ${
+                    className={`rounded-lg border px-3 py-1.5 text-sm transition ${
                       on
                         ? "border-foreground bg-foreground text-background"
                         : "border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
@@ -790,7 +790,7 @@ function BillDialog({
     <div className="space-y-4">
       <div>
         <p className="mb-2 text-sm font-medium">Qué se cobra</p>
-        <ul className="divide-y divide-zinc-200 rounded-md border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+        <ul className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-surface shadow-card dark:divide-zinc-800 dark:border-zinc-800">
           {payable.map((i) => (
             <li key={i.id} className="flex items-center gap-2 px-3 py-2 text-sm">
               <input
@@ -835,7 +835,7 @@ function BillDialog({
       <CustomerPicker value={customer} requireRnc={type === "E31"} onChange={setCustomer} />
 
       {total && (
-        <dl className="space-y-1 rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+        <dl className="space-y-1 rounded-xl border border-zinc-200 bg-surface shadow-card p-3 text-sm dark:border-zinc-800">
           <Row label="Subtotal" value={fromCents(total.subtotal)} />
           <Row label="ITBIS" value={fromCents(total.tax)} />
           {tip && <Row label="Propina legal" value={fromCents(total.propina)} />}
@@ -941,7 +941,7 @@ function CustomerPicker({
 
   if (value) {
     return (
-      <div className="flex items-center justify-between gap-2 rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700">
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700">
         <span className="truncate">{value.label}</span>
         <button type="button" className="shrink-0 text-zinc-500 underline" onClick={() => onChange(null)}>
           Cambiar
@@ -960,7 +960,7 @@ function CustomerPicker({
         onChange={(e) => setQ(e.target.value)}
       />
       {list.length > 0 && (
-        <ul className="rounded-md border border-zinc-200 text-sm dark:border-zinc-800">
+        <ul className="rounded-xl border border-zinc-200 bg-surface shadow-card text-sm dark:border-zinc-800">
           {list.map((c) => (
             <li key={c.id}>
               <button

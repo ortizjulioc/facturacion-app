@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { ECF_LABELS, fromCents, fromMilli, type EcfType } from "@facturacion/core";
 import { zv } from "../lib/validator";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 /**
@@ -57,7 +57,7 @@ type SeriesRow = {
 };
 
 export const reports = new Hono<AppEnv>()
-  .use("*", requireRole("owner", "admin"))
+  .use("*", requirePermission("reportes.ver"))
   .get("/sales", zv("query", rangeQuery), async (c) => {
     const { from, to, groupBy } = c.req.valid("query");
     const { start, end } = bounds(from, to);

@@ -6,13 +6,12 @@ import type { Prisma } from "@facturacion/db";
 import { auditEntry } from "../lib/audit";
 import { money, uuidParam } from "../lib/schemas";
 import { zv } from "../lib/validator";
-import { requireRole } from "../middleware/tenant";
+import { hasPermission, requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 const unprocessable = (message: string) => new HTTPException(422, { message });
-const adminOnly = requireRole("owner", "admin");
+const adminOnly = requirePermission("restaurante.administrar");
 
-const isAdmin = (role: string) => role.split(",").some((r) => ["owner", "admin"].includes(r.trim()));
 
 // ───────────── Esquemas ─────────────
 
@@ -84,7 +83,7 @@ const groupDto = (g: GroupRow) => ({
 export const restaurantMenu = new Hono<AppEnv>()
   // ───────────── Grupos de modificadores ─────────────
   .get("/modifier-groups", async (c) => {
-    const all = c.req.query("all") === "true" && isAdmin(c.get("role"));
+    const all = c.req.query("all") === "true" && hasPermission(c.get("permissions"), "restaurante.administrar");
     const groups = await c.get("db").modifierGroup.findMany({
       where: all ? {} : { active: true },
       orderBy: { name: "asc" },

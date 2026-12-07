@@ -63,7 +63,8 @@ function statusOf(r: Row): { label: string; tone: "neutral" | "success" | "warni
 }
 
 export function RecibidosView() {
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("compras.gestionar");
   const [search, setSearch] = useState("");
   const q = useDebounced(search.trim());
   const [page, setPage] = useState(1);
@@ -179,7 +180,7 @@ export function RecibidosView() {
 function ServicesNote() {
   const base = API_URL.replace(/\/+$/, "");
   return (
-    <details className="rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+    <details className="rounded-xl border border-zinc-200 bg-surface shadow-card p-3 text-sm dark:border-zinc-800">
       <summary className="cursor-pointer font-medium">Dónde reciben tus servicios</summary>
       <div className="mt-2 space-y-1 text-zinc-600 dark:text-zinc-400">
         <p>Estas son las direcciones que se registran en la DGII (Oficina Virtual) como tus servicios de receptor electrónico:</p>
@@ -247,7 +248,7 @@ function Detail({ id, canManage, onClose, onChanged }: { id: string; canManage: 
           </dl>
 
           {r.needsApproval ? (
-            <section className="space-y-2 rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+            <section className="space-y-2 rounded-xl border border-zinc-200 bg-surface shadow-card p-3 dark:border-zinc-800">
               <p className="text-xs uppercase tracking-wide text-zinc-500">Respuesta comercial</p>
               {r.approved === null ? (
                 canManage ? (
@@ -398,7 +399,7 @@ function PurchasePanel({ id, receivedPurchaseId, canManage, onChanged }: { id: s
   }
 
   return (
-    <section className="space-y-2 rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+    <section className="space-y-2 rounded-xl border border-zinc-200 bg-surface shadow-card p-3 dark:border-zinc-800">
       <p className="text-xs uppercase tracking-wide text-zinc-500">Compra</p>
       {needsBranch && branches.data && (
         <Field label="Sucursal a la que entra la mercancía">

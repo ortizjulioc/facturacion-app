@@ -20,7 +20,8 @@ import { money, monthStartLocal, PAYMENT_LABELS, todayLocal } from "@/lib/format
 import { useQuery } from "@/lib/use-query";
 
 export function ReportesView() {
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("reportes.ver");
   const [from, setFrom] = useState(monthStartLocal);
   const [to, setTo] = useState(todayLocal);
   const [groupBy, setGroupBy] = useState<"day" | "month">("day");
@@ -127,7 +128,7 @@ export function ReportesView() {
             <Kpi label="Comprobantes" value={String(data.totals.documents)} />
           </section>
 
-          <section className="space-y-3 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+          <section className="space-y-3 rounded-xl border border-zinc-200 bg-surface shadow-card p-4 dark:border-zinc-800">
             <h2 className="font-medium">
               Ventas por {groupBy === "day" ? "día" : "mes"}
             </h2>
@@ -254,7 +255,7 @@ function Kpi({
   strong?: boolean;
 }) {
   return (
-    <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+    <div className="rounded-xl border border-zinc-200 bg-surface shadow-card p-4 dark:border-zinc-800">
       <p
         className={`tabular-nums ${strong ? "text-2xl font-semibold" : "text-xl font-medium"}`}
       >

@@ -1,0 +1,15 @@
+{
+  "name": "facturacion-whatsapp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Servicio con la conexion de WhatsApp para los recordatorios de la agenda (fuera del workspace de pnpm)",
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "pino": "^9.5.0",
+    "qrcode-terminal": "^0.12.0"
+  }
+}

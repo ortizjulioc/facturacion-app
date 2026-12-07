@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { MAX_SEND_ATTEMPTS, processDue } from "../lib/fiscal";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 /** La DGII exige enviar en 72 horas lo emitido sin conexión (contingencia); se avisa con 24 horas de margen. */
@@ -9,7 +9,7 @@ export const OVERDUE_AFTER_HOURS = 48;
 /** Cola de envío a la DGII: resumen para el panel y procesamiento manual. */
 export const fiscal = new Hono<AppEnv>()
   // Cuántos comprobantes hay en cada estado y los que necesitan atención: fallidos, rechazados y atrasados.
-  .get("/queue", requireRole("owner", "admin"), async (c) => {
+  .get("/queue", requirePermission("facturas.dgii"), async (c) => {
     const db = c.get("db");
     const overdueSince = new Date(Date.now() - OVERDUE_AFTER_HOURS * 3_600_000);
     const doc = { select: { encf: true, type: true, issuedAt: true } } as const;
@@ -73,7 +73,7 @@ export const fiscal = new Hono<AppEnv>()
     });
   })
   // Procesa ahora lo que ya toca de esta empresa (el trabajador lo hace solo cada pocos segundos).
-  .post("/process", requireRole("owner", "admin"), async (c) => {
+  .post("/process", requirePermission("facturas.dgii"), async (c) => {
     const deps = c.get("deps");
     const summary = await processDue(
       { env: deps.env, prisma: deps.prisma, logger: deps.logger, ...(deps.fiscalFetch ? { fetch: deps.fiscalFetch } : {}) },

@@ -8,6 +8,7 @@ import { processDue } from "./lib/fiscal";
 import { processApprovals } from "./lib/receiver";
 import { processDeliveries } from "./lib/delivery";
 import { processApiEvents } from "./lib/api-events";
+import { processAppointmentNotices } from "./lib/appointments";
 
 const env = loadEnv();
 const logger = createLogger(env);
@@ -19,7 +20,8 @@ const server = serve({ fetch: app.fetch, port: env.API_PORT, hostname: "0.0.0.0"
   logger.info(`API escuchando en :${info.port}`),
 );
 
-// Trabajador fiscal: cada pocos segundos envía a la DGII lo pendiente y consulta los resultados. Una vuelta a la vez.
+// Trabajador: cada pocos segundos envía a la DGII lo pendiente, consulta los resultados y manda los avisos de la
+// agenda (correo y WhatsApp). Una vuelta a la vez.
 let fiscalTimer: NodeJS.Timeout | undefined;
 if (env.FISCAL_WORKER === "true") {
   let running = false;
@@ -30,6 +32,7 @@ if (env.FISCAL_WORKER === "true") {
       .then(() => processApprovals({ env, prisma, logger }))
       .then(() => processDeliveries({ env, prisma, logger }))
       .then(() => processApiEvents({ env, prisma, logger }))
+      .then(() => processAppointmentNotices({ env, prisma, logger }))
       .catch((err) => logger.error({ err }, "trabajador fiscal"))
       .finally(() => (running = false));
   }, 5_000);

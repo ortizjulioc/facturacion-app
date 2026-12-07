@@ -7,3 +7,5 @@ export * from "./ecf";
 export * from "./purchases";
 export * from "./pin";
 export * from "./dgii-formats";
+export * from "./permissions";
+export * from "./appointments";

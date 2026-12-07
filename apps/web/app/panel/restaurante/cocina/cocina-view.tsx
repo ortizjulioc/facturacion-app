@@ -16,7 +16,7 @@ const STATIONS: { value: Station; label: string }[] = [
 ];
 
 const linkButton =
-  "inline-flex items-center justify-center rounded-md border border-zinc-300 px-3.5 py-2 text-sm font-medium transition hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900";
+  "inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-surface px-3.5 py-2 text-sm font-medium whitespace-nowrap shadow-card transition-colors hover:border-zinc-400 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:border-zinc-600 dark:hover:bg-zinc-800";
 
 function waiting(iso: string | Date | null) {
   if (!iso) return { text: "", late: false };

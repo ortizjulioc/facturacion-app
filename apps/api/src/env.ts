@@ -13,6 +13,11 @@ const schema = z.object({
   COOKIE_DOMAIN: z.string().optional(),
   LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error"]).default("info"),
   /**
+   * "true" permite que cualquiera se registre y cree su empresa (modo multiempresa). En una instancia por cliente va en
+   * "false": las cuentas las crean el súper admin y el dueño, y la empresa se crea con `pnpm instance:init`.
+   */
+  PUBLIC_SIGNUP: z.enum(["true", "false"]).default("false"),
+  /**
    * Llave con la que se cifran los certificados digitales (.p12): 32 bytes en base64 o 64 caracteres hex.
    * En desarrollo y pruebas, si falta, se deriva de BETTER_AUTH_SECRET; en producción es obligatoria.
    */
@@ -36,6 +41,26 @@ const schema = z.object({
    * latest.yml). La API las publica en /updates/caja para la auto-actualización; sin ella no hay versiones que ofrecer.
    */
   POS_RELEASES_DIR: z.string().min(1).optional(),
+  /**
+   * Correo para los avisos de la agenda (SMTP). Sin SMTP_HOST no se envían correos (los avisos quedan como «no
+   * enviado: falta configurar el correo»). Con Gmail: smtp.gmail.com, 587 y una «contraseña de aplicación».
+   */
+  SMTP_HOST: z.string().min(1).optional(),
+  SMTP_PORT: z.coerce.number().int().default(587),
+  /** "true" para TLS directo (puerto 465); con 587 se usa STARTTLS. */
+  SMTP_SECURE: z.enum(["true", "false"]).optional(),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  /** Remitente, p. ej. "citas@tuempresa.com" (si falta, SMTP_USER). El nombre que se ve es el de la empresa. */
+  SMTP_FROM: z.string().optional(),
+  /**
+   * Servicio de WhatsApp (`services/whatsapp`): dirección interna y el secreto compartido. Sin los dos no se envía por
+   * WhatsApp.
+   */
+  WHATSAPP_API_URL: z.url().optional(),
+  WHATSAPP_API_SECRET: z.string().min(16).optional(),
+  /** Dirección pública del panel, para el enlace «confirmar o cancelar» de los avisos (si falta, el primer WEB_ORIGIN). */
+  WEB_PUBLIC_URL: z.url().optional(),
 }).superRefine((v, ctx) => {
   if (v.NODE_ENV === "production" && !v.CERT_ENCRYPTION_KEY) {
     ctx.addIssue({ code: "custom", path: ["CERT_ENCRYPTION_KEY"], message: "Es obligatoria en producción" });
@@ -65,3 +90,6 @@ export const webOrigins = (env: Env) => [
     .filter(Boolean),
   POS_ORIGIN,
 ];
+
+/** Dirección pública del panel (sin barra final). */
+export const webPublicUrl = (env: Env) => (env.WEB_PUBLIC_URL ?? webOrigins(env)[0] ?? "").replace(/\/$/, "");

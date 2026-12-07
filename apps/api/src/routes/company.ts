@@ -6,7 +6,7 @@ import { auditEntry } from "../lib/audit";
 import { optionalText } from "../lib/schemas";
 import { certificateInfo, saveCertificate } from "../lib/signing";
 import { zv } from "../lib/validator";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 const companyInput = z.object({
@@ -41,11 +41,11 @@ export const company = new Hono<AppEnv>()
     return c.json({ data });
   })
   // Certificado digital con el que se firman los e-CF: solo se devuelven sus datos públicos.
-  .get("/certificate", requireRole("owner", "admin"), async (c) => {
+  .get("/certificate", requirePermission("fiscal.configurar"), async (c) => {
     const data = await c.get("run")((tx) => certificateInfo(tx));
     return c.json({ data });
   })
-  .put("/certificate", requireRole("owner", "admin"), zv("json", certificateInput), async (c) => {
+  .put("/certificate", requirePermission("fiscal.configurar"), zv("json", certificateInput), async (c) => {
     const { p12, password } = c.req.valid("json");
     const bytes = Buffer.from(p12, "base64");
     if (bytes.length < 100) throw new HTTPException(422, { message: "El archivo del certificado no es válido" });
@@ -65,7 +65,7 @@ export const company = new Hono<AppEnv>()
     });
     return c.json({ data });
   })
-  .delete("/certificate", requireRole("owner", "admin"), async (c) => {
+  .delete("/certificate", requirePermission("fiscal.configurar"), async (c) => {
     await c.get("run")(async (tx) => {
       const { count } = await tx.companyCertificate.deleteMany({});
       if (count === 0) throw new HTTPException(404, { message: "No hay un certificado cargado" });
@@ -73,7 +73,7 @@ export const company = new Hono<AppEnv>()
     });
     return c.body(null, 204);
   })
-  .put("/", requireRole("owner", "admin"), zv("json", companyInput), async (c) => {
+  .put("/", requirePermission("fiscal.configurar"), zv("json", companyInput), async (c) => {
     const input = c.req.valid("json");
     const rnc = normalizeTaxId(input.rnc);
     if (!rnc.ok) throw new HTTPException(422, { message: rnc.error });

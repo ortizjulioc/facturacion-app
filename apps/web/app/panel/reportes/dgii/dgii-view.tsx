@@ -19,7 +19,8 @@ type FormatKey = keyof typeof FORMATS;
 const PREVIEW_ROWS = 200;
 
 export function DgiiView() {
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("reportes.ver");
   const [format, setFormat] = useState<FormatKey>("606");
   const [month, setMonth] = useState(() => todayLocal().slice(0, 7)); // AAAA-MM
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -96,7 +97,7 @@ export function DgiiView() {
 
       {data && (
         <>
-          <section className="flex flex-wrap items-center gap-3 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+          <section className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-200 bg-surface shadow-card p-4 dark:border-zinc-800">
             {data.ready ? <Badge tone="success">Listo para enviar</Badge> : <Badge tone="warning">{data.errors.length} error(es) por corregir</Badge>}
             <span className="text-sm">
               <strong>{data.count}</strong> registro(s) · archivo <span className="font-mono text-xs">{data.filename}</span>
@@ -146,7 +147,7 @@ export function DgiiView() {
           )}
 
           {data.consumerSummary && (
-            <section className="space-y-2 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+            <section className="space-y-2 rounded-xl border border-zinc-200 bg-surface shadow-card p-4 dark:border-zinc-800">
               <h2 className="font-medium">Resumen General de Facturas de Consumo (se escribe en la Oficina Virtual)</h2>
               <p className="text-sm text-zinc-600 dark:text-zinc-400">
                 Al enviar el 607, la Oficina Virtual pide este resumen aparte. Las facturas de consumo menores de RD$250,000 no van en el archivo.

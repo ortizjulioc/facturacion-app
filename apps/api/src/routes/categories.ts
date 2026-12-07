@@ -3,14 +3,14 @@ import { zv } from "../lib/validator";
 import { z } from "zod";
 import { auditEntry } from "../lib/audit";
 import { uuidParam } from "../lib/schemas";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 const name = z.string().trim().min(1).max(80);
 const createCategory = z.object({ name });
 const updateCategory = z.object({ name: name.optional(), active: z.boolean().optional() });
 
-const canWrite = requireRole("owner", "admin");
+const canWrite = requirePermission("productos.editar");
 
 export const categories = new Hono<AppEnv>()
   .get("/", async (c) => {

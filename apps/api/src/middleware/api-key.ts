@@ -34,8 +34,15 @@ export const requireApiKey = createMiddleware<AppEnv>(async (c, next) => {
   }
 
   const organizationId = row.organizationId;
+  const org = await prisma.organization.findUnique({ where: { id: organizationId }, select: { modules: true } });
+  if (!org?.modules.includes("api")) {
+    throw new HTTPException(403, { message: "La API de emisión no está activa para esta empresa" });
+  }
   c.set("organizationId", organizationId);
   c.set("role", "api");
+  c.set("isSuperAdmin", false);
+  c.set("permissions", new Set());
+  c.set("modules", org.modules);
   c.set("apiKeyId", row.id);
   c.set("db", withTenant(prisma, organizationId));
   c.set("run", (fn) => tenantTransaction(prisma, organizationId, fn));

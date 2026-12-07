@@ -16,7 +16,7 @@ import { issueDocument } from "../lib/issue";
 import { retryDelivery } from "../lib/delivery";
 import { enqueueIfAuto, enqueueSubmission, fiscalBlock, processDue, retrySubmission } from "../lib/fiscal";
 import { signIssued } from "../lib/signing";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import { isoDate, listQuery, money, pageOf, uuidParam } from "../lib/schemas";
 import { zv } from "../lib/validator";
 import type { AppEnv } from "../types";
@@ -111,7 +111,7 @@ export const documents = new Hono<AppEnv>()
     return c.json({ data: { ...documentDto(doc, profile), sequenceExpiry: sequence ? sequence.expiresAt.toISOString().slice(0, 10) : null } });
   })
   // Crea un borrador. Los totales siempre los calcula el servidor.
-  .post("/", zv("json", documentInput), async (c) => {
+  .post("/", requirePermission("facturas.emitir"), zv("json", documentInput), async (c) => {
     const input = c.req.valid("json");
     const organizationId = c.get("organizationId");
     const doc = await c.get("run")(async (tx) => {
@@ -137,7 +137,7 @@ export const documents = new Hono<AppEnv>()
     return c.json({ data: documentDto(doc) }, 201);
   })
   // Reemplaza el contenido de un borrador.
-  .put("/:id", zv("param", uuidParam), zv("json", documentInput), async (c) => {
+  .put("/:id", requirePermission("facturas.emitir"), zv("param", uuidParam), zv("json", documentInput), async (c) => {
     const { id } = c.req.valid("param");
     const input = c.req.valid("json");
     const organizationId = c.get("organizationId");
@@ -169,7 +169,7 @@ export const documents = new Hono<AppEnv>()
     });
     return c.json({ data: documentDto(doc) });
   })
-  .delete("/:id", zv("param", uuidParam), async (c) => {
+  .delete("/:id", requirePermission("facturas.emitir"), zv("param", uuidParam), async (c) => {
     const { id } = c.req.valid("param");
     await c.get("run")(async (tx) => {
       const current = await tx.document.findFirst({ where: { id } });
@@ -188,7 +188,7 @@ export const documents = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   // Valida las reglas fiscales, asigna el e-NCF y congela el comprobante (ver lib/issue.ts).
-  .post("/:id/issue", zv("param", uuidParam), async (c) => {
+  .post("/:id/issue", requirePermission("facturas.emitir"), zv("param", uuidParam), async (c) => {
     const { id } = c.req.valid("param");
     const { doc, profile } = await c.get("run")(async (tx) => ({
       doc: await issueDocument(tx, { id, organizationId: c.get("organizationId"), userId: c.get("user").id, env: c.get("deps").env }),
@@ -198,7 +198,7 @@ export const documents = new Hono<AppEnv>()
   })
   // Firma de una vez los comprobantes emitidos sin firma (por ejemplo, tras subir el certificado digital).
   // Cada uno va en su propia transacción: uno que no se pueda firmar no frena a los demás.
-  .post("/sign-pending", requireRole("owner", "admin"), async (c) => {
+  .post("/sign-pending", requirePermission("facturas.dgii"), async (c) => {
     const organizationId = c.get("organizationId");
     const env = c.get("deps").env;
     const pending = await c.get("db").document.findMany({
@@ -227,7 +227,7 @@ export const documents = new Hono<AppEnv>()
   })
   // Firma un comprobante ya emitido que quedó sin firma (p. ej. una venta de la caja sin conexión, o emitido
   // antes de subir el certificado digital).
-  .post("/:id/sign", requireRole("owner", "admin"), zv("param", uuidParam), async (c) => {
+  .post("/:id/sign", requirePermission("facturas.dgii"), zv("param", uuidParam), async (c) => {
     const { id } = c.req.valid("param");
     const organizationId = c.get("organizationId");
     const { doc, profile } = await c.get("run")(async (tx) => {
@@ -245,7 +245,7 @@ export const documents = new Hono<AppEnv>()
   // El comprobante sigue congelado: la base de datos solo deja cambiar estas tres columnas.
   .patch(
     "/:id/retentions",
-    requireRole("owner", "admin"),
+    requirePermission("facturas.dgii"),
     zv("param", uuidParam),
     zv(
       "json",
@@ -290,7 +290,7 @@ export const documents = new Hono<AppEnv>()
   )
   // Pone el comprobante firmado en la cola de envío a la DGII (o vuelve a ponerlo si falló).
   // Sustituye un e-CF rechazado por la DGII: crea un borrador con sus mismos datos, para emitirlo con otro e-NCF.
-  .post("/:id/replace", zv("param", uuidParam), async (c) => {
+  .post("/:id/replace", requirePermission("facturas.emitir", "facturas.dgii"), zv("param", uuidParam), async (c) => {
     const { id } = c.req.valid("param");
     const organizationId = c.get("organizationId");
     const doc = await c.get("run")(async (tx) => {
@@ -316,7 +316,7 @@ export const documents = new Hono<AppEnv>()
     return c.json({ data: documentDto(doc) }, 201);
   })
   // Reintenta la entrega del e-CF al comprador (después de que corrigió su servicio, o si no lo había recibido).
-  .post("/:id/deliver", requireRole("owner", "admin"), zv("param", uuidParam), async (c) => {
+  .post("/:id/deliver", requirePermission("facturas.dgii"), zv("param", uuidParam), async (c) => {
     const { id } = c.req.valid("param");
     const doc = await c.get("run")(async (tx) => {
       if (!(await retryDelivery(tx, id))) throw new HTTPException(409, { message: "No hay una entrega por reintentar para este comprobante" });
@@ -325,7 +325,7 @@ export const documents = new Hono<AppEnv>()
     });
     return c.json({ data: documentDto(doc) });
   })
-  .post("/:id/send", requireRole("owner", "admin"), zv("param", uuidParam), async (c) => {
+  .post("/:id/send", requirePermission("facturas.dgii"), zv("param", uuidParam), async (c) => {
     const { id } = c.req.valid("param");
     const organizationId = c.get("organizationId");
     const { doc, profile } = await c.get("run")(async (tx) => {
@@ -347,7 +347,7 @@ export const documents = new Hono<AppEnv>()
     return c.json({ data: documentDto(doc, profile) });
   })
   // «Consultar ahora»: procesa este envío sin esperar a su hora (envía, o pregunta a la DGII por el resultado).
-  .post("/:id/fiscal/refresh", requireRole("owner", "admin"), zv("param", uuidParam), async (c) => {
+  .post("/:id/fiscal/refresh", requirePermission("facturas.dgii"), zv("param", uuidParam), async (c) => {
     const { id } = c.req.valid("param");
     const deps = c.get("deps");
     await processDue(

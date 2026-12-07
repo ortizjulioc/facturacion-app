@@ -4,7 +4,7 @@ import { z } from "zod";
 import { periodBounds, type FormatCode } from "@facturacion/core";
 import { previewFormat } from "../lib/dgii-reports";
 import { zv } from "../lib/validator";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 const formatParam = z.object({ format: z.enum(["606", "607", "608"]).transform((v) => Number(v) as FormatCode) });
@@ -20,7 +20,7 @@ const periodQuery = z.object({
  * muestra el contenido, los errores que impedirían enviarlo y los avisos; el archivo TXT solo se entrega sin errores.
  */
 export const dgiiReports = new Hono<AppEnv>()
-  .use("*", requireRole("owner", "admin"))
+  .use("*", requirePermission("reportes.ver"))
   .get("/dgii/:format", zv("param", formatParam), zv("query", periodQuery), async (c) => {
     const { format } = c.req.valid("param");
     const { period } = c.req.valid("query");

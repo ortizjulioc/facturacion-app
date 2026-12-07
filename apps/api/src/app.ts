@@ -31,9 +31,14 @@ import { apiAdmin } from "./routes/api-admin";
 import { suppliers } from "./routes/suppliers";
 import { terminals } from "./routes/terminals";
 import { createUpdates } from "./routes/updates";
-import { requireTenant } from "./middleware/tenant";
+import { users } from "./routes/users";
+import { roles } from "./routes/roles";
+import { instance } from "./routes/instance";
+import { loadAccess, requireModule, requirePermission, requireTenant } from "./middleware/tenant";
 import { webOrigins } from "./env";
 import type { AppEnv, Deps } from "./types";
+import { agenda, appointments } from "./routes/appointments";
+import { createPublicAppointments } from "./routes/public-appointments";
 
 export function createApp(deps: Deps) {
   const { env, auth, prisma, logger } = deps;
@@ -77,15 +82,27 @@ export function createApp(deps: Deps) {
       return c.json({ status: "ready" });
     })
     .route("/fe", createFe())
+    // Enlace de los avisos de la agenda: la persona confirma o cancela su cita sin cuenta (ver routes/public-appointments.ts).
+    .route("/public/citas", createPublicAppointments())
     // Versiones de la caja (instalador y latest.yml): públicas, las consulta la auto-actualización.
     .route("/updates/caja", createUpdates(env.POS_RELEASES_DIR))
     .on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw))
     .get("/v1/me", async (c) => {
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
       if (!session) throw new HTTPException(401, { message: "No autenticado" });
+      const activeOrganizationId = session.session.activeOrganizationId ?? null;
+      // Qué puede hacer en la empresa activa: el panel esconde lo demás (la API lo exige igual).
+      const access = activeOrganizationId ? await loadAccess(prisma, activeOrganizationId, session.user.id) : null;
       return c.json({
         user: session.user,
-        activeOrganizationId: session.session.activeOrganizationId ?? null,
+        activeOrganizationId,
+        access: access && {
+          role: access.role,
+          staffRole: access.staffRole && { id: access.staffRole.id, name: access.staffRole.name },
+          isSuperAdmin: access.isSuperAdmin,
+          modules: access.modules,
+          permissions: access.permissions,
+        },
       });
     })
     // API de emisión para sistemas de terceros: se autentica con llave, no con sesión (ver routes/ecf-api.ts).
@@ -95,6 +112,24 @@ export function createApp(deps: Deps) {
       if (c.req.path === "/v1/me") return next();
       return requireTenant(c, next);
     })
+    // Módulos apagados en la instancia: sus rutas no existen para nadie (ni para el súper admin).
+    .use("/v1/restaurant/*", requireModule("restaurante"), requirePermission("restaurante.usar", "restaurante.administrar"))
+    .use("/v1/inventory/*", requireModule("inventario"))
+    .use("/v1/purchases/*", requireModule("compras"))
+    .use("/v1/suppliers/*", requireModule("compras"))
+    .use("/v1/received/*", requireModule("compras"))
+    .use("/v1/reports/purchases", requireModule("compras"))
+    .use("/v1/reports/purchases.csv", requireModule("compras"))
+    .use("/v1/sync/*", requireModule("caja"))
+    .use("/v1/shifts/*", requireModule("caja"))
+    .use("/v1/pins/*", requireModule("caja"))
+    .use("/v1/api/*", requireModule("api"))
+    .use("/v1/certification/*", requireModule("certificacion"))
+    .use("/v1/appointments/*", requireModule("citas"))
+    .use("/v1/agenda/*", requireModule("citas"))
+    .route("/v1/users", users)
+    .route("/v1/roles", roles)
+    .route("/v1/instance", instance)
     .route("/v1/branches", branches)
     .route("/v1/terminals", terminals)
     .route("/v1/categories", categories)
@@ -119,6 +154,8 @@ export function createApp(deps: Deps) {
     .route("/v1/shifts", shifts)
     .route("/v1/pins", pins)
     .route("/v1/sync", sync)
+    .route("/v1/appointments", appointments)
+    .route("/v1/agenda", agenda)
     .route("/v1", calculate);
 
   app.onError((err, c) => {

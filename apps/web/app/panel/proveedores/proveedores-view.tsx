@@ -45,7 +45,8 @@ async function loadSuppliers(params: { q: string; page: number; showInactive: bo
 type Supplier = Awaited<ReturnType<typeof loadSuppliers>>["data"][number];
 
 export function ProveedoresView() {
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("compras.gestionar");
   const { toast } = useDialogs();
   const [search, setSearch] = useState("");
   const q = useDebounced(search.trim());

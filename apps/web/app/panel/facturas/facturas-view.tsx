@@ -62,7 +62,7 @@ export function FacturasView({ initialStatus = "" }: { initialStatus?: string })
         actions={
           <Link
             href="/panel/facturas/nueva"
-            className="inline-flex items-center rounded-md bg-foreground px-3.5 py-2 text-sm font-medium text-background hover:opacity-90"
+            className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg bg-primary px-3.5 py-2 text-sm font-medium whitespace-nowrap text-primary-foreground shadow-card transition-colors hover:bg-primary-hover"
           >
             Nueva factura
           </Link>

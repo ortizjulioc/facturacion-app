@@ -1,3 +1,4 @@
+import { hasPermission } from "../middleware/tenant";
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -13,7 +14,6 @@ const unprocessable = (message: string) => new HTTPException(422, { message });
 const conflict = (message: string) => new HTTPException(409, { message });
 const notFound = () => new HTTPException(404, { message: "Turno no encontrado" });
 
-const isAdmin = (role: string) => role.split(",").some((r) => ["owner", "admin"].includes(r.trim()));
 
 const DAY_MS = 86_400_000;
 /** [inicio, fin) de un rango de fechas en hora local (UTC-4 todo el año). */
@@ -75,7 +75,7 @@ export const shifts = new Hono<AppEnv>()
   // Turnos de la empresa. El cajero (member) solo ve los suyos; el administrador ve todos.
   .get("/", zv("query", listQuery), async (c) => {
     const { terminalId, status, from, to, page, pageSize } = c.req.valid("query");
-    const admin = isAdmin(c.get("role"));
+    const admin = hasPermission(c.get("permissions"), "turnos.supervisar");
     const where: Prisma.CashShiftWhereInput = {
       ...(admin ? {} : { openedById: c.get("user").id }),
       ...(terminalId ? { terminalId } : {}),
@@ -103,7 +103,7 @@ export const shifts = new Hono<AppEnv>()
     const reader = db as unknown as DocumentReader; // el cliente del tenant lee igual que una transacción
     const shift = await db.cashShift.findFirst({ where: { terminalId, status: "OPEN" }, include: INCLUDE });
     if (!shift) return c.json({ data: null });
-    if (!isAdmin(c.get("role")) && shift.openedById !== c.get("user").id) {
+    if (!hasPermission(c.get("permissions"), "turnos.supervisar") && shift.openedById !== c.get("user").id) {
       throw new HTTPException(403, { message: "Esa caja tiene un turno abierto por otra persona" });
     }
     const [names, report] = await Promise.all([namesOf(c, [shift]), shiftReport(reader, shift)]);
@@ -115,7 +115,7 @@ export const shifts = new Hono<AppEnv>()
     const db = c.get("db");
     const shift = await db.cashShift.findFirst({ where: { id }, include: INCLUDE });
     if (!shift) throw notFound();
-    if (!isAdmin(c.get("role")) && shift.openedById !== c.get("user").id) throw notFound();
+    if (!hasPermission(c.get("permissions"), "turnos.supervisar") && shift.openedById !== c.get("user").id) throw notFound();
     const names = await namesOf(c, [shift]);
     // Cerrado: el informe Z congelado; abierto: el X en vivo.
     const report = shift.closingReport ?? frozenReport(await shiftReport(db as unknown as DocumentReader, shift));
@@ -160,7 +160,7 @@ export const shifts = new Hono<AppEnv>()
       const shift = await tx.cashShift.findFirst({ where: { id }, include: INCLUDE });
       if (!shift) throw notFound();
       if (shift.status !== "OPEN") throw conflict("El turno ya está cerrado");
-      if (!isAdmin(c.get("role")) && shift.openedById !== userId) {
+      if (!hasPermission(c.get("permissions"), "turnos.supervisar") && shift.openedById !== userId) {
         throw new HTTPException(403, { message: "Solo quien abrió el turno o un administrador puede cerrarlo" });
       }
 

@@ -7,10 +7,10 @@ import { auditEntry } from "../lib/audit";
 import { listQuery, money, optionalText, pageOf, quantity } from "../lib/schemas";
 import { moveStock } from "../lib/stock";
 import { zv } from "../lib/validator";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv, TenantTx } from "../types";
 
-const canWrite = requireRole("owner", "admin");
+const canWrite = requirePermission("inventario.ajustar");
 const unprocessable = (message: string) => new HTTPException(422, { message });
 
 /** Escapa % _ \ para usar texto del usuario dentro de un ILIKE. */

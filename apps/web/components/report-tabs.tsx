@@ -20,7 +20,7 @@ export function ReportTabs({ active }: { active: (typeof TABS)[number]["id"] }) 
           aria-current={active === t.id ? "page" : undefined}
           className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
             active === t.id
-              ? "border-foreground text-foreground"
+              ? "border-primary text-foreground"
               : "border-transparent text-zinc-600 hover:text-foreground dark:text-zinc-400"
           }`}
         >

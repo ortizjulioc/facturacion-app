@@ -7,12 +7,12 @@ import { auditEntry } from "../lib/audit";
 import { newApiKey } from "../lib/api-keys";
 import { uuidParam } from "../lib/schemas";
 import { zv } from "../lib/validator";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 /** Administración de la API de emisión desde el panel (con sesión): llaves, webhook y lo emitido por la API. */
 export const apiAdmin = new Hono<AppEnv>()
-  .use(requireRole("owner", "admin"))
+  .use(requirePermission("api.administrar"))
   .get("/keys", async (c) => {
     const keys = await c.get("db").apiKey.findMany({ orderBy: { createdAt: "desc" }, select: { id: true, name: true, prefix: true, lastUsedAt: true, revokedAt: true, createdAt: true } });
     return c.json({ data: keys });

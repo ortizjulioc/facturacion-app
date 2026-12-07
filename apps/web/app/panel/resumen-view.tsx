@@ -1,16 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback } from "react";
+import { useCallback, type ReactNode } from "react";
+import { Info, Monitor, Package, Plus, Store, TriangleAlert, Users } from "lucide-react";
 import { BarChart } from "@/components/bar-chart";
-import { ErrorNote, PageHeader } from "@/components/ui";
+import { ErrorNote, PageHeader, buttonStyles } from "@/components/ui";
 import { usePanel } from "@/components/panel-context";
 import { api, unwrap } from "@/lib/api";
 import { money, monthStartLocal, todayLocal } from "@/lib/format";
 import { useQuery } from "@/lib/use-query";
 
 export function ResumenView() {
-  const { organizationName, canManage } = usePanel();
+  const { organizationName, can, hasModule } = usePanel();
+  const seesSales = can("reportes.ver");
+  const seesFiscal = can("facturas.dgii");
+  const withStock = hasModule("inventario");
 
   const load = useCallback(async () => {
     const today = todayLocal();
@@ -23,11 +27,11 @@ export function ResumenView() {
         unwrap(
           await api.v1.documents.$get({ query: { status: "DRAFT", pageSize: "1" } }),
         ),
-        unwrap(
-          await api.v1.inventory.stock.$get({ query: { low: "true", pageSize: "1" } }),
-        ),
-        // Los reportes son solo para propietarios y administradores.
-        canManage
+        withStock
+          ? unwrap(await api.v1.inventory.stock.$get({ query: { low: "true", pageSize: "1" } }))
+          : { total: 0 },
+        // Las ventas solo las ve quien puede ver reportes.
+        seesSales
           ? unwrap(
               await api.v1.reports.sales.$get({
                 query: { from: monthStartLocal(), to: today, groupBy: "day" },
@@ -35,7 +39,7 @@ export function ResumenView() {
             )
           : null,
         // Lo que necesita atención en los envíos a la DGII (también solo para administradores).
-        canManage ? unwrap(await api.v1.fiscal.queue.$get()) : null,
+        seesFiscal ? unwrap(await api.v1.fiscal.queue.$get()) : null,
       ]);
     const todayRow = sales?.data.series.find((r) => r.period === today);
     return {
@@ -50,119 +54,179 @@ export function ResumenView() {
       todayTotal: todayRow?.total ?? "0.00",
       todayCount: todayRow?.count ?? 0,
     };
-  }, [canManage]);
+  }, [seesSales, seesFiscal, withStock]);
   const { data, error } = useQuery(load);
 
   const cards = [
-    { label: "Productos activos", value: data?.products, href: "/panel/productos" },
-    { label: "Clientes", value: data?.customers, href: "/panel/clientes" },
-    { label: "Sucursales", value: data?.branches, href: "/panel/sucursales" },
-    { label: "Cajas", value: data?.terminals, href: "/panel/sucursales" },
+    { label: "Productos activos", value: data?.products, href: "/panel/productos", icon: Package },
+    { label: "Clientes", value: data?.customers, href: "/panel/clientes", icon: Users },
+    { label: "Sucursales", value: data?.branches, href: "/panel/sucursales", icon: Store },
+    { label: "Cajas", value: data?.terminals, href: "/panel/sucursales", icon: Monitor },
   ];
+  const today = todayLocal();
+  const todayLabel = new Date(`${today}T12:00:00`).toLocaleDateString("es-DO", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
 
   return (
     <>
       <PageHeader
         title={organizationName || "Resumen"}
-        description="Estado general de tu empresa."
+        description={`${todayLabel.charAt(0).toUpperCase()}${todayLabel.slice(1)}`}
+        actions={
+          can("facturas.emitir") && (
+            <Link href="/panel/facturas/nueva" className={buttonStyles("primary")}>
+              <Plus aria-hidden />
+              Nueva factura
+            </Link>
+          )
+        }
       />
       <ErrorNote message={error} />
 
       {data?.sales && (
-        <section className="space-y-4">
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-            <Link
-              href="/panel/reportes"
-              className="rounded-lg border border-zinc-200 p-4 transition hover:border-zinc-400 dark:border-zinc-800 dark:hover:border-zinc-600"
-            >
-              <p className="text-2xl font-semibold tabular-nums">
-                {money(data.todayTotal)}
-              </p>
-              <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-                Ventas de hoy · {data.todayCount} comprobante(s)
-              </p>
-            </Link>
-            <Link
-              href="/panel/reportes"
-              className="rounded-lg border border-zinc-200 p-4 transition hover:border-zinc-400 dark:border-zinc-800 dark:hover:border-zinc-600"
-            >
-              <p className="text-2xl font-semibold tabular-nums">
-                {money(data.sales.totals.net)}
-              </p>
-              <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-                Ventas del mes
-              </p>
-            </Link>
-            <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-              <p className="text-2xl font-semibold tabular-nums">
-                {money(data.sales.totals.tax)}
-              </p>
-              <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-                ITBIS del mes
+        <section aria-label="Ventas" className="grid gap-4 lg:grid-cols-3">
+          <Link
+            href="/panel/reportes"
+            className="group relative overflow-hidden rounded-2xl bg-ink-950 p-6 text-ink-200 shadow-card ring-1 ring-ink-800 transition-shadow hover:shadow-pop lg:col-span-2"
+          >
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -top-24 -right-24 size-72 rounded-full bg-[radial-gradient(closest-side,oklch(0.66_0.12_220/0.25),transparent)]"
+            />
+            <div className="relative flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
+              <div>
+                <p className="text-sm text-ink-400">Ventas de hoy</p>
+                <p className="mt-1 font-display text-4xl font-semibold tracking-tight text-white tabular-nums md:text-5xl">
+                  {money(data.todayTotal)}
+                </p>
+              </div>
+              <p className="pb-1.5 text-sm text-ink-400">
+                {data.todayCount === 1 ? "1 comprobante" : `${data.todayCount} comprobantes`}
               </p>
             </div>
-            <Link
+            <div className="relative mt-6">
+              <BarChart
+                tone="ink"
+                height={96}
+                highlight={today.slice(8)}
+                data={data.sales.series.map((r) => ({
+                  label: r.period.slice(8),
+                  value: Number(r.total),
+                  title: `${r.period} · ${money(r.total)}`,
+                }))}
+              />
+              <p className="mt-1 text-xs text-ink-400">Ventas del mes por día</p>
+            </div>
+          </Link>
+
+          <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-1">
+            <Stat href="/panel/reportes" label="Ventas del mes" value={money(data.sales.totals.net)} />
+            <Stat label="ITBIS del mes" value={money(data.sales.totals.tax)} />
+            <Stat
               href="/panel/facturas?estado=borrador"
-              className="rounded-lg border border-zinc-200 p-4 transition hover:border-zinc-400 dark:border-zinc-800 dark:hover:border-zinc-600"
-            >
-              <p className="text-2xl font-semibold tabular-nums">{data.drafts}</p>
-              <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-                Borradores sin emitir
-              </p>
-            </Link>
-          </div>
-          <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-            <h2 className="mb-3 text-sm font-medium">Ventas del mes por día</h2>
-            <BarChart
-              height={110}
-              data={data.sales.series.map((r) => ({
-                label: r.period.slice(8),
-                value: Number(r.total),
-                title: `${r.period} · ${money(r.total)}`,
-              }))}
+              label="Borradores sin emitir"
+              value={String(data.drafts)}
+              accent={data.drafts > 0}
             />
           </div>
         </section>
       )}
 
-      <section className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        {cards.map((c) => (
-          <Link
-            key={c.label}
-            href={c.href}
-            className="rounded-lg border border-zinc-200 p-4 transition hover:border-zinc-400 dark:border-zinc-800 dark:hover:border-zinc-600"
-          >
-            <p className="text-3xl font-semibold tabular-nums">{c.value ?? "–"}</p>
-            <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{c.label}</p>
-          </Link>
-        ))}
-      </section>
+      {data && data.branches === 0 && (
+        <Notice tone="info" href="/panel/sucursales" action="Crear sucursal">
+          Empieza creando tu primera sucursal y caja.
+        </Notice>
+      )}
 
       {data && data.lowStock > 0 && (
-        <Link
-          href="/panel/inventario?stock=bajo"
-          className="block rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
-        >
+        <Notice tone="amber" href="/panel/inventario?stock=bajo" action="Ver inventario">
           {data.lowStock}{" "}
-          {data.lowStock === 1
-            ? "producto con stock bajo o agotado"
-            : "productos con stock bajo o agotado"}
-          . <span className="font-medium underline">Ver inventario</span>
-        </Link>
+          {data.lowStock === 1 ? "producto con stock bajo o agotado." : "productos con stock bajo o agotado."}
+        </Notice>
       )}
 
       {data?.fiscal && <FiscalAlerts queue={data.fiscal} />}
 
-      {data && data.branches === 0 && (
-        <p className="rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          Empieza creando tu primera sucursal y caja en{" "}
-          <Link href="/panel/sucursales" className="font-medium underline">
-            Sucursales y cajas
-          </Link>
-          .
-        </p>
-      )}
+      <section aria-label="Tu catálogo">
+        <ul className="grid grid-cols-2 overflow-hidden rounded-2xl border border-zinc-200 bg-surface shadow-card md:grid-cols-4 dark:border-zinc-800">
+          {cards.map((c, i) => {
+            const Icon = c.icon;
+            return (
+              <li
+                key={c.label}
+                className={`border-zinc-200 dark:border-zinc-800 ${i % 2 === 1 ? "border-l" : ""} ${i >= 2 ? "border-t md:border-t-0" : ""} ${i === 2 ? "md:border-l" : ""}`}
+              >
+                <Link
+                  href={c.href}
+                  className="flex h-full items-center gap-4 p-5 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
+                >
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary-soft-foreground">
+                    <Icon className="size-5" aria-hidden />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block font-display text-2xl leading-tight font-semibold tabular-nums">
+                      {c.value ?? "–"}
+                    </span>
+                    <span className="block truncate text-sm text-zinc-600 dark:text-zinc-400">{c.label}</span>
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
     </>
+  );
+}
+
+function Stat({ label, value, href, accent }: { label: string; value: string; href?: string; accent?: boolean }) {
+  const body = (
+    <>
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">{label}</p>
+      <p
+        className={`mt-1 font-display text-2xl font-semibold tracking-tight tabular-nums ${accent ? "text-amber-700 dark:text-amber-400" : ""}`}
+      >
+        {value}
+      </p>
+    </>
+  );
+  const box = "block rounded-2xl border border-zinc-200 bg-surface p-5 shadow-card dark:border-zinc-800";
+  return href ? (
+    <Link href={href} className={`${box} transition-colors hover:border-zinc-300 dark:hover:border-zinc-700`}>
+      {body}
+    </Link>
+  ) : (
+    <div className={box}>{body}</div>
+  );
+}
+
+function Notice({
+  tone,
+  href,
+  action,
+  children,
+}: {
+  tone: "info" | "amber";
+  href: string;
+  action: string;
+  children: ReactNode;
+}) {
+  const styles =
+    tone === "amber"
+      ? "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+      : "border-primary/25 bg-primary-soft text-primary-soft-foreground";
+  const Icon = tone === "amber" ? TriangleAlert : Info;
+  return (
+    <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border px-4 py-3 text-sm ${styles}`}>
+      <Icon className="size-4 shrink-0" aria-hidden />
+      <p className="flex-1">{children}</p>
+      <Link href={href} className="font-medium underline-offset-4 hover:underline">
+        {action}
+      </Link>
+    </div>
   );
 }
 
@@ -198,23 +262,24 @@ function FiscalAlerts({ queue }: { queue: FiscalQueue }) {
   if (groups.length === 0) return null;
   return (
     <section className="space-y-3">
-      <h2 className="text-lg font-medium">Envíos a la DGII</h2>
+      <h2 className="text-lg font-semibold">Envíos a la DGII</h2>
       {groups.map((g) => (
         <div
           key={g.title}
-          className={
+          className={`rounded-xl border px-4 py-3 text-sm ${
             g.tone === "red"
-              ? "rounded-md bg-red-50 px-4 py-3 text-sm text-red-900 dark:bg-red-950 dark:text-red-200"
-              : "rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
-          }
+              ? "border-red-200 bg-red-50 text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+              : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+          }`}
         >
-          <p className="font-medium">
+          <p className="flex items-center gap-2 font-medium">
+            <TriangleAlert className="size-4 shrink-0" aria-hidden />
             {g.title} ({g.rows.length})
           </p>
-          <ul className="mt-2 space-y-1">
+          <ul className="mt-2 space-y-1 pl-6">
             {g.rows.slice(0, 5).map((r) => (
               <li key={r.href}>
-                <Link href={r.href} className="font-medium tabular-nums underline">
+                <Link href={r.href} className="font-medium tabular-nums underline underline-offset-2">
                   {r.encf ?? "Sin e-NCF"}
                 </Link>
                 {r.why && <span className="ml-2">{r.why}</span>}

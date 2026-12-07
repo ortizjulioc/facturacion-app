@@ -46,7 +46,8 @@ type Loaded = Awaited<ReturnType<typeof loadFiscal>>;
 type Sequence = Loaded["sequences"][number];
 
 export function FiscalView() {
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("fiscal.configurar");
   const { toast } = useDialogs();
   const { data, error, reload } = useQuery(loadFiscal);
   const [sequenceModal, setSequenceModal] = useState(false);
@@ -84,7 +85,7 @@ export function FiscalView() {
       <section className="space-y-4">
         <h2 className="text-lg font-medium">Datos de la empresa</h2>
         {data && !data.company && (
-          <p className="rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
             Aún no has registrado los datos fiscales. Sin ellos no se pueden emitir
             comprobantes.
           </p>
@@ -276,7 +277,7 @@ function CompanyForm({
   return (
     <form
       onSubmit={onSubmit}
-      className="space-y-4 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
+      className="space-y-4 rounded-xl border border-zinc-200 bg-surface shadow-card p-4 dark:border-zinc-800"
     >
       <fieldset disabled={!canManage || saving} className="space-y-4">
         <div className="grid gap-4 md:grid-cols-3">

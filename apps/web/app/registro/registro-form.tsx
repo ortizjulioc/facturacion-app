@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Button, ErrorNote, Field, Input } from "@/components/ui";
 import { authClient } from "@/lib/api";
+import { AuthLayout } from "@/components/auth-layout";
 
 const slugify = (v: string) =>
   v
@@ -63,8 +64,9 @@ export function RegistroForm({ next }: { next?: string }) {
   const loginHref = next ? `/login?next=${encodeURIComponent(next)}` : "/login";
 
   return (
-    <main className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-6 px-6 py-16">
-      <h1 className="text-2xl font-semibold">
+    <AuthLayout>
+      <div className="flex flex-col gap-6">
+      <h1 className="text-3xl font-semibold tracking-tight">
         {invited ? "Crear cuenta" : "Crear empresa"}
       </h1>
       {invited && (
@@ -100,10 +102,11 @@ export function RegistroForm({ next }: { next?: string }) {
       </form>
       <p className="text-sm text-zinc-600 dark:text-zinc-400">
         ¿Ya tienes cuenta?{" "}
-        <Link href={loginHref} className="font-medium underline">
+        <Link href={loginHref} className="font-medium text-primary underline-offset-4 hover:underline">
           Inicia sesión
         </Link>
       </p>
-    </main>
+      </div>
+    </AuthLayout>
   );
 }

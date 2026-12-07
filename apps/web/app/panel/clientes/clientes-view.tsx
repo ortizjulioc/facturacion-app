@@ -45,7 +45,8 @@ async function loadCustomers(params: { q: string; page: number; showInactive: bo
 type Customer = Awaited<ReturnType<typeof loadCustomers>>["data"][number];
 
 export function ClientesView() {
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("clientes.editar");
   const { toast } = useDialogs();
   const [search, setSearch] = useState("");
   const q = useDebounced(search.trim());

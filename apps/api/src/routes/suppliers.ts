@@ -6,7 +6,7 @@ import type { Prisma } from "@facturacion/db";
 import { auditEntry } from "../lib/audit";
 import { listQuery, optionalText, pageOf, uuidParam } from "../lib/schemas";
 import { zv } from "../lib/validator";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 const base = z.object({
@@ -41,7 +41,7 @@ const updateSupplier = base.partial().extend({ active: z.boolean().optional() })
 
 // Las compras son del administrador: el cajero no ve proveedores ni costos.
 export const suppliers = new Hono<AppEnv>()
-  .use("*", requireRole("owner", "admin"))
+  .use("*", requirePermission("compras.gestionar"))
   .get("/", zv("query", listQuery), async (c) => {
     const { q, page, pageSize, active } = c.req.valid("query");
     const where: Prisma.SupplierWhereInput = {

@@ -30,7 +30,7 @@ async function loadTables(all = false) {
 }
 
 const linkButton =
-  "inline-flex items-center justify-center rounded-md border border-zinc-300 px-3.5 py-2 text-sm font-medium transition hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900";
+  "inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-surface px-3.5 py-2 text-sm font-medium whitespace-nowrap shadow-card transition-colors hover:border-zinc-400 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:border-zinc-600 dark:hover:bg-zinc-800";
 
 /** "12 min", "1 h 05 min". */
 function elapsed(iso: string | Date) {
@@ -42,7 +42,8 @@ function elapsed(iso: string | Date) {
 
 export function SalonView() {
   const router = useRouter();
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("restaurante.administrar");
   const { toast } = useDialogs();
   const tables = useQuery(useCallback(() => loadTables(), []));
   const [managing, setManaging] = useState(false);
@@ -282,7 +283,7 @@ function TablesManager({ onChange }: { onChange: () => void }) {
 
       <form
         onSubmit={addBulk}
-        className="space-y-3 rounded-md border border-zinc-200 p-3 dark:border-zinc-800"
+        className="space-y-3 rounded-xl border border-zinc-200 bg-surface shadow-card p-3 dark:border-zinc-800"
       >
         <p className="text-sm font-medium">Crear varias mesas</p>
         <div className="grid grid-cols-2 gap-3">
@@ -304,7 +305,7 @@ function TablesManager({ onChange }: { onChange: () => void }) {
 
       <form
         onSubmit={addOne}
-        className="space-y-3 rounded-md border border-zinc-200 p-3 dark:border-zinc-800"
+        className="space-y-3 rounded-xl border border-zinc-200 bg-surface shadow-card p-3 dark:border-zinc-800"
       >
         <p className="text-sm font-medium">Agregar una mesa</p>
         <div className="grid grid-cols-3 gap-3">

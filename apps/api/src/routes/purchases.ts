@@ -15,7 +15,7 @@ import {
 } from "../lib/purchases";
 import { isoDate, listQuery, money, pageOf, uuidParam } from "../lib/schemas";
 import { zv } from "../lib/validator";
-import { requireRole } from "../middleware/tenant";
+import { requirePermission } from "../middleware/tenant";
 import type { AppEnv } from "../types";
 
 const purchasesQuery = listQuery.omit({ active: true }).extend({
@@ -30,7 +30,7 @@ const notFound = () => new HTTPException(404, { message: "Compra no encontrada" 
 
 // Las compras, los costos y los proveedores son del propietario y los administradores.
 export const purchases = new Hono<AppEnv>()
-  .use("*", requireRole("owner", "admin"))
+  .use("*", requirePermission("compras.gestionar"))
   .get("/", zv("query", purchasesQuery), async (c) => {
     const { q, page, pageSize, kind, status, supplierId, from, to } =
       c.req.valid("query");

@@ -30,7 +30,8 @@ type Branch = Loaded["branches"][number];
 type Terminal = Loaded["terminals"][number];
 
 export function SucursalesView() {
-  const { canManage } = usePanel();
+  // Lo que se puede cambiar aquí depende de un permiso (la API lo exige igual).
+  const canManage = usePanel().can("sucursales.administrar");
   const { toast } = useDialogs();
   const { data, error, reload } = useQuery(loadAll);
   const [branchModal, setBranchModal] = useState(false);

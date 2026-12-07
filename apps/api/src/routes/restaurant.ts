@@ -24,15 +24,14 @@ import {
 import { applyComboStock } from "../lib/stock";
 import { optionalText, quantity, uuidParam } from "../lib/schemas";
 import { zv } from "../lib/validator";
-import { requireRole } from "../middleware/tenant";
+import { hasPermission, requirePermission } from "../middleware/tenant";
 import type { AppEnv, TenantTx } from "../types";
 
 const unprocessable = (message: string) => new HTTPException(422, { message });
 const conflict = (message: string) => new HTTPException(409, { message });
 const notFound = (what = "Comanda") => new HTTPException(404, { message: `${what} no encontrada` });
 
-const isAdmin = (role: string) => role.split(",").some((r) => ["owner", "admin"].includes(r.trim()));
-const adminOnly = requireRole("owner", "admin");
+const adminOnly = requirePermission("restaurante.administrar");
 
 // ───────────── Esquemas ─────────────
 
@@ -123,7 +122,7 @@ export const restaurant = new Hono<AppEnv>()
   // Salón: cada mesa con un resumen de su comanda abierta.
   .get("/tables", async (c) => {
     const branchId = c.req.query("branchId");
-    const all = c.req.query("all") === "true" && isAdmin(c.get("role"));
+    const all = c.req.query("all") === "true" && hasPermission(c.get("permissions"), "restaurante.administrar");
     const tables = await c.get("db").diningTable.findMany({
       where: { ...(all ? {} : { active: true }), ...(branchId ? { branchId } : {}) },
       orderBy: [{ zone: "asc" }, { name: "asc" }],
@@ -541,7 +540,7 @@ export const restaurant = new Hono<AppEnv>()
       if (order.items.some((i) => i.billedQuantity > 0n)) {
         throw conflict("La comanda ya tiene cobros: no se puede cancelar");
       }
-      if (order.items.some((i) => i.status === "SENT" || i.status === "READY") && !isAdmin(c.get("role"))) {
+      if (order.items.some((i) => i.status === "SENT" || i.status === "READY") && !hasPermission(c.get("permissions"), "restaurante.administrar")) {
         throw new HTTPException(403, { message: "Solo un administrador puede cancelar una comanda con productos en preparación" });
       }
       await tx.restaurantOrder.update({

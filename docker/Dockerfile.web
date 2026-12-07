@@ -19,6 +19,9 @@ COPY --from=pruner /app/out/full/ .
 # NEXT_PUBLIC_* se incrusta en el JS del navegador en tiempo de build.
 ARG NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+# "true" muestra el registro público; en una instancia por cliente se deja vacío.
+ARG NEXT_PUBLIC_PUBLIC_SIGNUP
+ENV NEXT_PUBLIC_PUBLIC_SIGNUP=$NEXT_PUBLIC_PUBLIC_SIGNUP
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm turbo run build --filter=@facturacion/web
 
