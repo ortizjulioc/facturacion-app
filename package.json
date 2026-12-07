@@ -20,7 +20,8 @@
     "db:deploy": "pnpm --filter @facturacion/db db:deploy",
     "merge": "git switch main && git pull origin main && git merge dev && git push origin main && git switch dev",
     "sync": "prisma generate && prisma db push",
-    "pushdev": "git push origin dev"
+    "pushdev": "git push origin dev",
+    "merge-dev": "git switch main && git pull origin main && git merge dev && git push origin main && git switch dev"
   },
   "devDependencies": {
     "prettier": "^3.9.10",
