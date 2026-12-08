@@ -1356,6 +1356,12 @@ model AppointmentService {
   /// Color en la agenda, "#rrggbb".
   color           String        @default("#0e7490")
   active          Boolean       @default(true)
+  /// Texto corto para el portal de reservas ("Incluye lavado").
+  description     String?
+  /// Aparece en el portal de reservas.
+  bookable        Boolean       @default(true)
+  /// Quiénes lo atienden en el portal (vacío = cualquiera de los que reciben reservas).
+  staffUserIds    String[]      @default([])
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
   organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -1366,6 +1372,8 @@ model AppointmentService {
 }
 
 enum AppointmentStatus {
+  /// Pedida por el cliente desde el portal: espera que la empresa la apruebe (aparta el horario, sin recordatorios).
+  REQUESTED
   /// Agendada, sin confirmar.
   SCHEDULED
   /// El cliente la confirmó (desde el enlace) o la confirmó el personal.
@@ -1398,6 +1406,8 @@ model Appointment {
   /// Enlace público para que el cliente confirme o cancele (/cita/<token>).
   publicToken      String              @unique
   confirmedAt      DateTime?
+  /// La pidió o la agendó el propio cliente desde el portal de reservas.
+  bookedOnline     Boolean             @default(false)
   createdById      String?
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @updatedAt
@@ -1426,6 +1436,12 @@ enum NoticeKind {
   /// Cambió la fecha u hora.
   RESCHEDULE
   CANCELLATION
+  /// Al cliente: recibimos tu solicitud (falta que la empresa la apruebe).
+  REQUEST_RECEIVED
+  /// Al cliente: la empresa no pudo aceptar la solicitud.
+  REQUEST_DECLINED
+  /// A la empresa: llegó una reserva o solicitud desde el portal.
+  BOOKING_ALERT
 }
 
 enum NoticeState {
@@ -1480,6 +1496,28 @@ model AppointmentSettings {
   /// Hora de inicio y fin de la agenda, en minutos desde medianoche.
   dayStartMinutes  Int          @default(480)
   dayEndMinutes    Int          @default(1200)
+  /// Portal público de reservas (/reservar/<slug de la empresa>).
+  bookingEnabled          Boolean  @default(false)
+  /// true: el cliente envía una solicitud que alguien aprueba; false: la cita queda agendada al momento.
+  bookingRequiresApproval Boolean  @default(true)
+  /// Cada cuántos minutos se ofrecen horas de inicio.
+  bookingSlotMinutes      Int      @default(30)
+  /// Con cuánta anticipación mínima se puede reservar.
+  bookingMinNoticeMinutes Int      @default(120)
+  /// Hasta cuántos días adelante se puede reservar.
+  bookingMaxDays          Int      @default(30)
+  /// Mensaje de bienvenida del portal.
+  bookingMessage          String?
+  /// Quiénes reciben reservas en línea (vacío = la agenda es de una sola persona o recurso).
+  bookingStaffIds         String[] @default([])
+  /// Horario por día de la semana (0 = domingo): lista de tramos [inicio, fin] en minutos desde medianoche.
+  weeklyHours             Json     @default("[[],[[540,1080]],[[540,1080]],[[540,1080]],[[540,1080]],[[540,1080]],[[540,1080]]]")
+  /// Días cerrados ("AAAA-MM-DD"): feriados, vacaciones.
+  closedDates             String[] @default([])
+  /// A dónde avisar a la empresa de cada reserva o solicitud nueva.
+  alertEmail              String?
+  /// Solo dígitos con código de país.
+  alertPhone              String?
   updatedAt        DateTime     @updatedAt
   organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 

@@ -27,7 +27,8 @@ import { useNarrowScreen, useNowMinute } from "@/lib/use-now";
 import { useDebounced, useQuery } from "@/lib/use-query";
 import { AppointmentDetailModal } from "./appointment-detail";
 import { AppointmentEditor, type EditorTarget } from "./appointment-editor";
-import { loadAgendaBasics, loadAppointments, serviceColor, type Appointment } from "./data";
+import { loadAgendaBasics, loadAppointments, loadRequests, serviceColor, type Appointment } from "./data";
+import { RequestsPanel } from "./requests-panel";
 
 type View = "week" | "day" | "list";
 const VIEWS: { key: View; label: string }[] = [
@@ -49,7 +50,7 @@ function rangeOf(view: View, anchor: string) {
   return { from: anchor, days: LIST_DAYS };
 }
 
-export function AgendaView() {
+export function AgendaView({ initialOpenId = null }: { initialOpenId?: string | null }) {
   const panel = usePanel();
   const canAdmin = panel.can("citas.administrar");
   // Sin elegir, en pantallas angostas (donde la semana no cabe) arranca en el día.
@@ -62,7 +63,7 @@ export function AgendaView() {
   const [search, setSearch] = useState("");
   const q = useDebounced(search.trim());
   const [editing, setEditing] = useState<EditorTarget | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(initialOpenId);
 
   const { from, days } = rangeOf(view, anchor);
   const dayList = useMemo(() => Array.from({ length: days }, (_, i) => addDays(from, i)), [from, days]);
@@ -80,6 +81,7 @@ export function AgendaView() {
     [from, to, staffUserId, q, view],
   );
   const list = useQuery(fetchList);
+  const requests = useQuery(loadRequests);
   const appointments = useMemo(
     () => (list.data?.data ?? []).filter((a) => showCancelled || a.status !== "CANCELLED"),
     [list.data, showCancelled],
@@ -91,6 +93,7 @@ export function AgendaView() {
 
   const reload = () => {
     list.reload();
+    requests.reload();
   };
 
   const newAt = (day: string, minutes: number) =>
@@ -179,6 +182,8 @@ export function AgendaView() {
       </div>
 
       <ErrorNote message={list.error ?? basics.error} />
+
+      <RequestsPanel items={requests.data?.data ?? []} onChanged={reload} onOpen={setOpenId} />
 
       {view === "list" ? (
         <ListView days={dayList} items={appointments} loading={list.loading} onOpen={setOpenId} />
@@ -351,8 +356,9 @@ function TimeGrid({
                       onClick={() => onOpen(a.id)}
                       className={cx(
                         "absolute overflow-hidden rounded-md border-l-[3px] px-1.5 py-1 text-left text-xs leading-tight shadow-card transition-[filter] hover:brightness-95 focus-visible:z-10 dark:hover:brightness-125",
-                        !isActive(a.status) && "opacity-55",
+                        !isActive(a.status) && a.status !== "REQUESTED" && "opacity-55",
                         a.status === "CANCELLED" && "line-through",
+                        a.status === "REQUESTED" && "border border-dashed border-l-[3px] border-amber-500",
                       )}
                       style={{
                         top: (start - first) * px + 1,
@@ -363,7 +369,10 @@ function TimeGrid({
                         backgroundColor: `color-mix(in oklab, ${color} 16%, var(--surface))`,
                       }}
                     >
-                      <span className="block truncate font-semibold">{a.contactName}</span>
+                      <span className="block truncate font-semibold">
+                        {a.status === "REQUESTED" && <span className="text-amber-700 dark:text-amber-400">Por aprobar · </span>}
+                        {a.contactName}
+                      </span>
                       {tall && (
                         <span className="block truncate text-zinc-600 dark:text-zinc-300">
                           {timeLabel(a.startsAt)}

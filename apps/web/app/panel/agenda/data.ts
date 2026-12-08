@@ -35,3 +35,21 @@ export type Settings = AgendaBasics["settings"];
 
 /** Color de un bloque de cita: el del servicio o el primario. */
 export const serviceColor = (a: { service: { color: string } | null }) => a.service?.color ?? "#0e7490";
+
+export async function loadRequests() {
+  return unwrap(await api.v1.appointments.requests.$get());
+}
+
+/** Cambia el estado de una cita (aprobar una solicitud es pasarla a agendada; rechazarla, a cancelada). */
+export async function setAppointmentStatus(
+  id: string,
+  status: "SCHEDULED" | "CONFIRMED" | "COMPLETED" | "CANCELLED" | "NO_SHOW",
+  opts: { reason?: string | null; allowOverlap?: boolean } = {},
+) {
+  return unwrap(
+    await api.v1.appointments[":id"].status.$post({
+      param: { id },
+      json: { status, reason: opts.reason ?? null, ...(opts.allowOverlap ? { allowOverlap: true } : {}) },
+    }),
+  );
+}

@@ -1,13 +1,18 @@
 import { randomBytes } from "node:crypto";
 import {
   ACTIVE_APPOINTMENT_STATUSES,
+  DEFAULT_WEEKLY_HOURS,
+  cleanWeeklyHours,
+  noticeRecipients,
   planAppointmentNotices,
+  renderBookingAlert,
   planCancellationNotices,
   renderNotice,
   whatsappText,
   type AppointmentStatus,
   type NoticeKind,
   type PlannedNotice,
+  type WeeklyHours,
 } from "@facturacion/core";
 import { tenantTransaction, type DbClient, type Prisma } from "@facturacion/db";
 import { webPublicUrl, type Env } from "../env";
@@ -54,6 +59,17 @@ export const DEFAULT_SETTINGS = {
   extraMessage: null as string | null,
   dayStartMinutes: 480,
   dayEndMinutes: 1200,
+  bookingEnabled: false,
+  bookingRequiresApproval: true,
+  bookingSlotMinutes: 30,
+  bookingMinNoticeMinutes: 120,
+  bookingMaxDays: 30,
+  bookingMessage: null as string | null,
+  bookingStaffIds: [] as string[],
+  weeklyHours: DEFAULT_WEEKLY_HOURS as WeeklyHours,
+  closedDates: [] as string[],
+  alertEmail: null as string | null,
+  alertPhone: null as string | null,
 };
 
 export type AgendaSettings = typeof DEFAULT_SETTINGS;
@@ -69,6 +85,17 @@ export async function loadSettings(tx: TenantTx): Promise<AgendaSettings> {
     extraMessage: row.extraMessage,
     dayStartMinutes: row.dayStartMinutes,
     dayEndMinutes: row.dayEndMinutes,
+    bookingEnabled: row.bookingEnabled,
+    bookingRequiresApproval: row.bookingRequiresApproval,
+    bookingSlotMinutes: row.bookingSlotMinutes,
+    bookingMinNoticeMinutes: row.bookingMinNoticeMinutes,
+    bookingMaxDays: row.bookingMaxDays,
+    bookingMessage: row.bookingMessage,
+    bookingStaffIds: row.bookingStaffIds,
+    weeklyHours: cleanWeeklyHours(row.weeklyHours) ?? DEFAULT_WEEKLY_HOURS,
+    closedDates: row.closedDates,
+    alertEmail: row.alertEmail,
+    alertPhone: row.alertPhone,
   };
 }
 
@@ -136,17 +163,53 @@ export async function scheduleNotices(
   return plan.length;
 }
 
-/** Al cancelar la cita: anula lo pendiente y, si la empresa avisa los cambios, programa el aviso de cancelación. */
+/**
+ * Al cancelar la cita: anula lo pendiente y, si la empresa avisa los cambios, programa el aviso de cancelación (o el de
+ * solicitud rechazada, si era una solicitud del portal).
+ */
 export async function scheduleCancellation(
   tx: TenantTx,
   organizationId: string,
   appt: ApptForNotices,
   settings: AgendaSettings,
   now: Date = new Date(),
+  kind: "CANCELLATION" | "REQUEST_DECLINED" = "CANCELLATION",
 ) {
-  await cancelPendingNotices(tx, appt.id, "La cita se canceló");
-  const plan = planCancellationNotices({ startsAt: appt.startsAt, now, sendConfirmation: settings.sendConfirmation, targets: targetsOf(appt, settings) });
+  await cancelPendingNotices(tx, appt.id, kind === "CANCELLATION" ? "La cita se canceló" : "La solicitud se rechazó");
+  const plan = planCancellationNotices({
+    startsAt: appt.startsAt,
+    now,
+    sendConfirmation: settings.sendConfirmation,
+    targets: targetsOf(appt, settings),
+    kind,
+  });
   await insertNotices(tx, organizationId, appt.id, plan);
+}
+
+/** Solicitud del portal: el cliente recibe «recibimos tu solicitud» (sin recordatorios hasta que la aprueben). */
+export async function scheduleRequestReceived(
+  tx: TenantTx,
+  organizationId: string,
+  appt: ApptForNotices,
+  settings: AgendaSettings,
+  now: Date = new Date(),
+) {
+  const plan = noticeRecipients(targetsOf(appt, settings)).map((r) => ({ ...r, kind: "REQUEST_RECEIVED" as const, sendAt: now }));
+  await insertNotices(tx, organizationId, appt.id, plan);
+}
+
+/** Aviso a la empresa (correo y WhatsApp de alertas de los ajustes) de una reserva o solicitud del portal. */
+export async function scheduleBookingAlert(
+  tx: TenantTx,
+  organizationId: string,
+  appointmentId: string,
+  settings: AgendaSettings,
+  now: Date = new Date(),
+) {
+  const plan: PlannedNotice[] = [];
+  if (settings.alertPhone) plan.push({ channel: "WHATSAPP", kind: "BOOKING_ALERT", recipient: settings.alertPhone, sendAt: now });
+  if (settings.alertEmail) plan.push({ channel: "EMAIL", kind: "BOOKING_ALERT", recipient: settings.alertEmail, sendAt: now });
+  await insertNotices(tx, organizationId, appointmentId, plan);
 }
 
 /** Recordatorio manual («enviar ahora») por los canales pedidos que tengan destino. */
@@ -203,13 +266,22 @@ export async function deliverNotice(deps: NoticeDeps, organizationId: string, id
 
   // Lo que pasó entre que se programó y ahora.
   const kind = notice.kind as NoticeKind;
-  if (kind !== "CANCELLATION" && !isActive(appt.status as AppointmentStatus)) {
-    return save({ state: "CANCELLED", lastError: "La cita ya no está activa" });
+  const status = appt.status as AppointmentStatus;
+  const closing = kind === "CANCELLATION" || kind === "REQUEST_DECLINED";
+  const stillValid =
+    closing ||
+    (kind === "REQUEST_RECEIVED" ? status === "REQUESTED" : kind === "BOOKING_ALERT" ? status !== "CANCELLED" : isActive(status));
+  if (!stillValid) {
+    return save({ state: "CANCELLED", lastError: kind === "REQUEST_RECEIVED" ? "La solicitud ya se atendió" : "La cita ya no está activa" });
   }
-  if (kind !== "CANCELLATION" && appt.startsAt.getTime() <= now.getTime()) {
+  if (!closing && appt.startsAt.getTime() <= now.getTime()) {
     return save({ state: "SKIPPED", lastError: "La cita ya empezó" });
   }
-  if ((notice.channel === "EMAIL" && !settings.emailEnabled) || (notice.channel === "WHATSAPP" && !settings.whatsappEnabled)) {
+  // Los canales apagados son los avisos al cliente; el aviso a la empresa sale si tiene destino.
+  if (
+    kind !== "BOOKING_ALERT" &&
+    ((notice.channel === "EMAIL" && !settings.emailEnabled) || (notice.channel === "WHATSAPP" && !settings.whatsappEnabled))
+  ) {
     return save({ state: "SKIPPED", lastError: "El canal está apagado en los ajustes de la agenda" });
   }
 
@@ -224,11 +296,33 @@ export async function deliverNotice(deps: NoticeDeps, organizationId: string, id
     place: appt.branch?.address || profile?.address || null,
     extraMessage: settings.extraMessage,
     link: base ? `${base}/cita/${appt.publicToken}` : null,
+    reason: appt.cancelReason,
   };
 
   const notifier = notifierOf(deps);
   try {
-    if (notice.channel === "EMAIL") {
+    if (kind === "BOOKING_ALERT") {
+      const r = renderBookingAlert(
+        {
+          businessName,
+          contactName: appt.contactName,
+          contactPhone: appt.contactPhone,
+          contactEmail: appt.contactEmail,
+          serviceName: content.serviceName,
+          staffName: content.staffName,
+          startsAt: appt.startsAt,
+          notes: appt.notes,
+          needsApproval: appt.status === "REQUESTED",
+          link: base ? `${base}/panel/agenda?cita=${appt.id}` : null,
+        },
+        now,
+      );
+      if (notice.channel === "EMAIL") {
+        await notifier.email.send({ to: notice.recipient, fromName: businessName, subject: r.subject, text: r.text, html: r.html });
+      } else {
+        await notifier.whatsapp.send(notice.recipient, r.text);
+      }
+    } else if (notice.channel === "EMAIL") {
       const r = renderNotice(kind, content, now);
       await notifier.email.send({ to: notice.recipient, fromName: businessName, subject: r.subject, text: r.text, html: r.html });
     } else {
@@ -239,7 +333,7 @@ export async function deliverNotice(deps: NoticeDeps, organizationId: string, id
     if (!(err instanceof NoticeError)) deps.logger.error({ err, noticeId: id }, "fallo inesperado enviando un aviso de cita");
     const next = later(now, NOTICE_BACKOFF_SECONDS[Math.min(attempts - 1, NOTICE_BACKOFF_SECONDS.length - 1)]!);
     // Un recordatorio que ya no llegaría antes de la cita no se reintenta.
-    const tooLate = kind !== "CANCELLATION" && next.getTime() >= appt.startsAt.getTime();
+    const tooLate = !closing && next.getTime() >= appt.startsAt.getTime();
     if (e.permanent || attempts >= MAX_NOTICE_ATTEMPTS || tooLate) {
       return save({ state: "FAILED", attempts, lastError: e.message });
     }

@@ -16,6 +16,8 @@ import type { AppEnv } from "../types";
  */
 
 const MINUTE = 60_000;
+/** Lo que se puede cambiar desde el enlace: citas en pie y solicitudes por aprobar (estas solo se cancelan). */
+const CHANGEABLE: readonly AppointmentStatus[] = [...ACTIVE_APPOINTMENT_STATUSES, "REQUESTED"];
 const PER_MINUTE = 30;
 const tokenParam = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{20,100}$/, "Enlace inválido") });
 
@@ -65,8 +67,8 @@ export function createPublicAppointments() {
         startsAt: a.startsAt,
         endsAt: a.endsAt,
         status: a.status,
-        /** Se puede confirmar o cancelar: sigue activa y no ha empezado. */
-        canChange: ACTIVE_APPOINTMENT_STATUSES.includes(a.status as AppointmentStatus) && a.startsAt.getTime() > Date.now(),
+        /** Se puede confirmar o cancelar (una solicitud, solo cancelar): sigue en pie y no ha empezado. */
+        canChange: CHANGEABLE.includes(a.status as AppointmentStatus) && a.startsAt.getTime() > Date.now(),
       };
     });
 
@@ -76,8 +78,11 @@ export function createPublicAppointments() {
     const { id, organizationId } = await find(c, token);
     await tenantTransaction(c.get("deps").prisma, organizationId, async (tx) => {
       const a = await tx.appointment.findFirstOrThrow({ where: { id } });
-      if (!ACTIVE_APPOINTMENT_STATUSES.includes(a.status as AppointmentStatus) || a.startsAt.getTime() <= Date.now()) {
+      if (!CHANGEABLE.includes(a.status as AppointmentStatus) || a.startsAt.getTime() <= Date.now()) {
         throw new HTTPException(409, { message: "Esta cita ya no se puede cambiar desde el enlace. Contacta al negocio." });
+      }
+      if (to === "CONFIRMED" && a.status === "REQUESTED") {
+        throw new HTTPException(409, { message: "Tu solicitud todavía espera la aprobación del negocio" });
       }
       if (a.status === to) return;
       await tx.appointment.update({

@@ -39,6 +39,7 @@ import { webOrigins } from "./env";
 import type { AppEnv, Deps } from "./types";
 import { agenda, appointments } from "./routes/appointments";
 import { createPublicAppointments } from "./routes/public-appointments";
+import { createPublicBooking } from "./routes/public-booking";
 
 export function createApp(deps: Deps) {
   const { env, auth, prisma, logger } = deps;
@@ -84,6 +85,7 @@ export function createApp(deps: Deps) {
     .route("/fe", createFe())
     // Enlace de los avisos de la agenda: la persona confirma o cancela su cita sin cuenta (ver routes/public-appointments.ts).
     .route("/public/citas", createPublicAppointments())
+    .route("/public/reservas", createPublicBooking())
     // Versiones de la caja (instalador y latest.yml): públicas, las consulta la auto-actualización.
     .route("/updates/caja", createUpdates(env.POS_RELEASES_DIR))
     .on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw))

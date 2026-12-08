@@ -7576,6 +7576,136 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
       expect((await get("/v1/agenda/settings", o.cookie)).status).toBe(403);
       expect((await json(await get("/v1/me", o.cookie))).access.permissions).not.toContain("citas.usar");
     });
+
+    describe("portal de reservas", () => {
+      const allDay = Array.from({ length: 7 }, () => [[480, 1200]]);
+      const bookingSettings = (extra: Json = {}) => ({
+        bookingEnabled: true,
+        bookingRequiresApproval: true,
+        bookingSlotMinutes: 30,
+        bookingMinNoticeMinutes: 0,
+        bookingMaxDays: 14,
+        bookingMessage: "Bienvenida",
+        bookingStaffIds: [],
+        weeklyHours: allDay,
+        closedDates: [],
+        alertEmail: null,
+        alertPhone: null,
+        ...extra,
+      });
+      const slugOf = async (cookie: string) => (await json(await get("/v1/agenda/booking/link", cookie))).data.slug as string;
+
+      it("solicitud desde el portal: aparta la hora, avisa, y la empresa la aprueba o la rechaza", async () => {
+        const o = await owner("bk1");
+        const service = (await json(await post("/v1/agenda/services", { name: "Manicure", durationMinutes: 60, description: "Con esmalte" }, o.cookie))).data;
+        await post("/v1/agenda/services", { name: "Interno", durationMinutes: 30, bookable: false }, o.cookie);
+        const saved = await send(
+          "PUT",
+          "/v1/agenda/booking",
+          bookingSettings({ bookingStaffIds: [o.userId, "no-es-miembro"], alertEmail: "Dueno@Example.com", closedDates: ["2099-01-01"] }),
+          o.cookie,
+        );
+        expect(saved.status, JSON.stringify(await saved.clone().json())).toBe(200);
+        expect((await json(saved)).data).toMatchObject({ bookingStaffIds: [o.userId], alertEmail: "dueno@example.com" });
+        expect((await send("PUT", "/v1/agenda/booking", bookingSettings({ weeklyHours: [[[600, 500]], [], [], [], [], [], []] }), o.cookie)).status).toBe(400);
+
+        const slug = await slugOf(o.cookie);
+        const info = (await json(await get(`/public/reservas/${slug}`))).data;
+        expect(info).toMatchObject({ businessName: "Empresa bk1", requiresApproval: true, message: "Bienvenida", staff: [{ id: o.userId }] });
+        expect(info.services.map((s: Json) => s.name)).toEqual(["Manicure"]);
+        expect(info.services[0]).toMatchObject({ description: "Con esmalte", durationMinutes: 60, staffIds: [o.userId] });
+        const date = info.days[2] as string;
+
+        const hours = async () =>
+          (await json(await get(`/public/reservas/${slug}/horas?date=${date}&serviceId=${service.id}`))).data as { startsAt: string; staffIds: string[] }[];
+        const before = await hours();
+        expect(before.length).toBe(23); // de 8:00 a. m. a 7:00 p. m., cada media hora
+        const slot = before[4]!;
+
+        const body = { serviceId: service.id, startsAt: slot.startsAt, name: "Carla Gómez", phone: "809-555-7777", email: "carla@example.com", notes: "Uñas cortas" };
+        const res = await post(`/public/reservas/${slug}`, body);
+        expect(res.status, JSON.stringify(await res.clone().json())).toBe(201);
+        const booked = (await json(res)).data;
+        expect(booked.status).toBe("REQUESTED");
+        // La hora quedó apartada: ya no se ofrece ni se puede pedir otra vez.
+        expect((await hours()).map((s) => s.startsAt)).not.toContain(slot.startsAt);
+        expect((await post(`/public/reservas/${slug}`, { ...body, name: "Otra" })).status).toBe(409);
+        // Tampoco el panel puede agendar encima sin pedirlo.
+        expect((await post("/v1/appointments", { startsAt: slot.startsAt, contactName: "Panel", staffUserId: o.userId }, o.cookie)).status).toBe(409);
+
+        const requests = (await json(await get("/v1/appointments/requests", o.cookie))).data;
+        expect(requests).toHaveLength(1);
+        const req = requests[0];
+        expect(req).toMatchObject({ status: "REQUESTED", bookedOnline: true, contactPhone: "18095557777", staff: { id: o.userId }, notes: "Uñas cortas" });
+        expect((await noticesOf(o.orgId, req.id)).map((n) => `${n.kind}/${n.channel}`).sort()).toEqual([
+          "BOOKING_ALERT/EMAIL",
+          "REQUEST_RECEIVED/EMAIL",
+          "REQUEST_RECEIVED/WHATSAPP",
+        ]);
+        outbox.length = 0;
+        await processAppointmentNotices(workerDeps(), new Date(), 20, o.orgId);
+        expect(outbox.find((m) => m.to === "18095557777")!.text).toContain("Recibimos tu solicitud de cita de Manicure");
+        const alert = outbox.find((m) => m.to === "dueno@example.com")!;
+        expect(alert.subject).toContain("Solicitud de cita: Carla Gómez");
+        expect(alert.text).toContain("Teléfono: +1 809 555 7777");
+
+        // Desde su enlace la persona ve que espera aprobación: puede cancelar, no confirmar.
+        expect((await json(await get(`/public/citas/${booked.token}`))).data).toMatchObject({ status: "REQUESTED", canChange: true });
+        expect((await post(`/public/citas/${booked.token}/confirm`, {})).status).toBe(409);
+
+        // Aprobada: pasa a agendada con su aviso y sus recordatorios.
+        const approved = await post(`/v1/appointments/${req.id}/status`, { status: "SCHEDULED" }, o.cookie);
+        expect((await json(approved)).data.status).toBe("SCHEDULED");
+        const kinds = (await noticesOf(o.orgId, req.id)).filter((n) => n.state === "PENDING").map((n) => n.kind);
+        expect(kinds).toContain("CONFIRMATION");
+        expect((await json(await get("/v1/appointments/requests", o.cookie))).data).toHaveLength(0);
+
+        // Otra solicitud, rechazada con motivo: recibe el aviso de rechazo.
+        const second = (await json(await post(`/public/reservas/${slug}`, { ...body, startsAt: before[10]!.startsAt, phone: "8095558888", email: null }))).data;
+        const secondId = (await json(await get("/v1/appointments/requests", o.cookie))).data[0].id;
+        expect((await post(`/v1/appointments/${secondId}/status`, { status: "COMPLETED" }, o.cookie)).status).toBe(409);
+        await post(`/v1/appointments/${secondId}/status`, { status: "CANCELLED", reason: "No hay cupo ese día" }, o.cookie);
+        outbox.length = 0;
+        await processAppointmentNotices(workerDeps(), new Date(), 20, o.orgId);
+        const declined = outbox.find((m) => m.to === "18095558888")!;
+        expect(declined.text).toContain("No pudimos aceptar tu solicitud");
+        expect(declined.text).toContain("Motivo: No hay cupo ese día");
+        expect((await json(await get(`/public/citas/${second.token}`))).data).toMatchObject({ status: "CANCELLED", canChange: false });
+
+        // Robots y portal apagado.
+        expect((await post(`/public/reservas/${slug}`, { ...body, startsAt: before[12]!.startsAt, website: "spam.example" })).status).toBe(422);
+        await send("PUT", "/v1/agenda/booking", bookingSettings({ bookingEnabled: false }), o.cookie);
+        expect((await get(`/public/reservas/${slug}`)).status).toBe(404);
+        expect((await get("/public/reservas/no-existe-este-negocio")).status).toBe(404);
+      });
+
+      it("reserva directa en una agenda sin personas, y límite por teléfono", async () => {
+        const o = await owner("bk2");
+        const service = (await json(await post("/v1/agenda/services", { name: "Cejas", durationMinutes: 30 }, o.cookie))).data;
+        await send("PUT", "/v1/agenda/booking", bookingSettings({ bookingRequiresApproval: false }), o.cookie);
+        const slug = await slugOf(o.cookie);
+        const info = (await json(await get(`/public/reservas/${slug}`))).data;
+        expect(info.staff).toEqual([]);
+        const date = info.days[3] as string;
+        const slots = (await json(await get(`/public/reservas/${slug}/horas?date=${date}&serviceId=${service.id}`))).data;
+        const body = { serviceId: service.id, name: "Pedro", phone: "8095550101" };
+
+        const res = await post(`/public/reservas/${slug}`, { ...body, startsAt: slots[0].startsAt });
+        expect((await json(res)).data.status).toBe("SCHEDULED");
+        const appt = (await json(await get(`/v1/appointments?from=${slots[0].startsAt}&to=${slots[1].startsAt}`, o.cookie))).data[0];
+        expect(appt).toMatchObject({ staffUserId: null, bookedOnline: true, status: "SCHEDULED" });
+        expect((await noticesOf(o.orgId, appt.id)).map((n) => n.kind)).toContain("CONFIRMATION");
+        // Agenda de un solo recurso: la misma hora ya no se puede.
+        expect((await post(`/public/reservas/${slug}`, { ...body, phone: "8095550202", startsAt: slots[0].startsAt })).status).toBe(409);
+
+        expect((await post(`/public/reservas/${slug}`, { ...body, startsAt: slots[2].startsAt })).status).toBe(201);
+        expect((await post(`/public/reservas/${slug}`, { ...body, startsAt: slots[4].startsAt })).status).toBe(201);
+        const fourth = await post(`/public/reservas/${slug}`, { ...body, startsAt: slots[6].startsAt });
+        expect(fourth.status).toBe(409);
+        expect((await json(fourth)).error).toMatch(/pendientes con este teléfono/);
+        expect((await post(`/public/reservas/${slug}`, { ...body, phone: "123", startsAt: slots[6].startsAt })).status).toBe(400);
+      });
+    });
   });
 
   describe("instancia: usuarios, roles, módulos y súper admin", () => {

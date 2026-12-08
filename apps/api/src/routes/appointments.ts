@@ -3,11 +3,16 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import {
   ACTIVE_APPOINTMENT_STATUSES,
+  BLOCKING_APPOINTMENT_STATUSES,
+  BOOKING_MAX_DAYS_LIMIT,
+  BOOKING_SLOT_OPTIONS,
   MAX_REMINDER_OFFSETS,
   REMINDER_OFFSET_MAX,
   REMINDER_OFFSET_MIN,
   cleanReminderOffsets,
+  cleanWeeklyHours,
   formatTime,
+  isIsoDate,
   fromCents,
   normalizePhone,
   toCents,
@@ -39,7 +44,9 @@ const MINUTE = 60_000;
 /** Rango máximo de una consulta de la agenda (una vista de mes con margen). */
 const MAX_RANGE_DAYS = 62;
 
-const STATUSES = ["SCHEDULED", "CONFIRMED", "COMPLETED", "CANCELLED", "NO_SHOW"] as const;
+const STATUSES = ["REQUESTED", "SCHEDULED", "CONFIRMED", "COMPLETED", "CANCELLED", "NO_SHOW"] as const;
+/** A los que el panel puede pasar una cita (REQUESTED solo lo pone el portal). */
+const SETTABLE_STATUSES = ["SCHEDULED", "CONFIRMED", "COMPLETED", "CANCELLED", "NO_SHOW"] as const;
 const isActive = (s: string) => ACTIVE_APPOINTMENT_STATUSES.includes(s as AppointmentStatus);
 
 const canUse = requirePermission("citas.usar", "citas.administrar");
@@ -180,26 +187,30 @@ async function resolveAppointment(
     30;
   const endsAt = new Date(startsAt.getTime() + minutes * MINUTE);
 
-  if (staffUserId && !input.allowOverlap) {
-    const clash = await tx.appointment.findFirst({
-      where: {
-        staffUserId,
-        status: { in: [...ACTIVE_APPOINTMENT_STATUSES] },
-        startsAt: { lt: endsAt },
-        endsAt: { gt: startsAt },
-        ...(current ? { id: { not: current.id } } : {}),
-      },
-      include: { staff: { select: { name: true } } },
-      orderBy: { startsAt: "asc" },
-    });
-    if (clash) {
-      throw new HTTPException(409, {
-        message: `${clash.staff?.name ?? "Esa persona"} ya tiene una cita de ${formatTime(clash.startsAt)} a ${formatTime(clash.endsAt)} con ${clash.contactName}`,
-      });
-    }
-  }
+  if (staffUserId && !input.allowOverlap) await assertNoClash(tx, { staffUserId, startsAt, endsAt }, current?.id ?? null);
 
   return { startsAt, endsAt, serviceId, staffUserId, branchId, customerId, contactName, contactPhone, contactEmail };
+}
+
+/** 409 si quien atiende ya tiene otra cita (o una solicitud por aprobar) que se cruza. */
+async function assertNoClash(tx: TenantTx, a: { staffUserId: string; startsAt: Date; endsAt: Date }, exceptId: string | null) {
+  const clash = await tx.appointment.findFirst({
+    where: {
+      staffUserId: a.staffUserId,
+      status: { in: [...BLOCKING_APPOINTMENT_STATUSES] },
+      startsAt: { lt: a.endsAt },
+      endsAt: { gt: a.startsAt },
+      ...(exceptId ? { id: { not: exceptId } } : {}),
+    },
+    include: { staff: { select: { name: true } } },
+    orderBy: { startsAt: "asc" },
+  });
+  if (clash) {
+    const what = clash.status === "REQUESTED" ? "una solicitud por aprobar" : "una cita";
+    throw new HTTPException(409, {
+      message: `${clash.staff?.name ?? "Esa persona"} ya tiene ${what} de ${formatTime(clash.startsAt)} a ${formatTime(clash.endsAt)} con ${clash.contactName}`,
+    });
+  }
 }
 
 const loadAppointment = async (tx: TenantTx, id: string) => {
@@ -211,6 +222,16 @@ const loadAppointment = async (tx: TenantTx, id: string) => {
 export const appointments = new Hono<AppEnv>()
   .use("*", canUse)
   .get("/staff", async (c) => c.json({ data: await staffOf(c) }))
+  /** Solicitudes del portal que esperan aprobación (las que aún no pasaron), de la más próxima a la más lejana. */
+  .get("/requests", async (c) => {
+    const rows = await c.get("db").appointment.findMany({
+      where: { status: "REQUESTED", startsAt: { gt: new Date(Date.now() - 86_400_000) } },
+      include: appointmentInclude,
+      orderBy: { startsAt: "asc" },
+      take: 200,
+    });
+    return c.json({ data: rows.map(serialize) });
+  })
   .get("/", zv("query", listQuery), async (c) => {
     const { from, to, staffUserId, status, q } = c.req.valid("query");
     const start = new Date(from);
@@ -284,7 +305,8 @@ export const appointments = new Hono<AppEnv>()
     const orgId = c.get("organizationId");
     const updated = await c.get("run")(async (tx) => {
       const current = await loadAppointment(tx, id);
-      if (!isActive(current.status)) {
+      const requested = current.status === "REQUESTED";
+      if (!isActive(current.status) && !requested) {
         throw new HTTPException(409, { message: "Solo se modifican citas agendadas o confirmadas; reactívala primero" });
       }
       const r = await resolveAppointment(c, tx, input, current);
@@ -303,7 +325,8 @@ export const appointments = new Hono<AppEnv>()
         appt.contactEmail !== current.contactEmail ||
         appt.remindByEmail !== current.remindByEmail ||
         appt.remindByWhatsapp !== current.remindByWhatsapp;
-      if (moved || contactChanged) {
+      // Una solicitud no tiene recordatorios todavía: se programan al aprobarla.
+      if ((moved || contactChanged) && !requested) {
         await scheduleNotices(tx, orgId, appt, await loadSettings(tx), moved ? "RESCHEDULE" : null);
       }
       await tx.auditLog.create({
@@ -316,14 +339,22 @@ export const appointments = new Hono<AppEnv>()
   .post(
     "/:id/status",
     zv("param", uuidParam),
-    zv("json", z.object({ status: z.enum(STATUSES), reason: optionalText(300) })),
+    zv("json", z.object({ status: z.enum(SETTABLE_STATUSES), reason: optionalText(300), allowOverlap: z.boolean().optional() })),
     async (c) => {
       const { id } = c.req.valid("param");
-      const { status, reason } = c.req.valid("json");
+      const { status, reason, allowOverlap } = c.req.valid("json");
       const orgId = c.get("organizationId");
       const updated = await c.get("run")(async (tx) => {
         const current = await loadAppointment(tx, id);
         if (current.status === status) return current;
+        const wasRequest = current.status === "REQUESTED";
+        if (wasRequest && (status === "COMPLETED" || status === "NO_SHOW")) {
+          throw new HTTPException(409, { message: "Primero aprueba la solicitud" });
+        }
+        // Aprobar una solicitud o reactivar una cita vuelve a ocupar el horario: no puede chocar con otra.
+        if (!isActive(current.status) && isActive(status) && current.staffUserId && !allowOverlap) {
+          await assertNoClash(tx, { staffUserId: current.staffUserId, startsAt: current.startsAt, endsAt: current.endsAt }, id);
+        }
         const appt = await tx.appointment.update({
           where: { id },
           data: {
@@ -334,15 +365,19 @@ export const appointments = new Hono<AppEnv>()
         });
         const settings = await loadSettings(tx);
         if (status === "CANCELLED") {
-          await scheduleCancellation(tx, orgId, appt, settings);
+          await scheduleCancellation(tx, orgId, appt, settings, new Date(), wasRequest ? "REQUEST_DECLINED" : "CANCELLATION");
         } else if (status === "COMPLETED" || status === "NO_SHOW") {
           await cancelPendingNotices(tx, id, status === "COMPLETED" ? "La cita se atendió" : "El cliente no asistió");
         } else if (!isActive(current.status)) {
-          // Reactivada: vuelve a tener recordatorios (sin el aviso de agendado si solo se deshizo un error).
-          await scheduleNotices(tx, orgId, appt, settings, current.status === "CANCELLED" ? "CONFIRMATION" : null);
+          // Aprobada o reactivada: vuelve a tener recordatorios (sin el aviso de agendado si solo se deshizo un error).
+          await scheduleNotices(tx, orgId, appt, settings, current.status === "CANCELLED" || wasRequest ? "CONFIRMATION" : null);
         }
         await tx.auditLog.create({
-          data: auditEntry(c, "appointment.status", "appointment", id, { from: current.status, to: status, reason: reason ?? null }),
+          data: auditEntry(c, wasRequest ? "appointment.request" : "appointment.status", "appointment", id, {
+            from: current.status,
+            to: status,
+            reason: reason ?? null,
+          }),
         });
         return loadAppointment(tx, id);
       });
@@ -384,6 +419,9 @@ const serviceFields = z.object({
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/, "Color inválido")
     .optional(),
+  description: optionalText(300).optional(),
+  bookable: z.boolean().optional(),
+  staffUserIds: z.array(z.string().trim().min(1).max(100)).max(100).optional(),
 });
 
 const serializeService = <T extends { price: bigint | null }>(s: T) => ({
@@ -405,6 +443,42 @@ const settingsInput = z
   })
   .refine((s) => s.dayStartMinutes < s.dayEndMinutes, { message: "La agenda debe terminar después de empezar", path: ["dayEndMinutes"] });
 
+const phoneOrNull = z
+  .string()
+  .trim()
+  .max(30)
+  .nullish()
+  .transform((v, ctx) => {
+    if (!v) return null;
+    const n = normalizePhone(v);
+    if (!n) {
+      ctx.addIssue({ code: "custom", message: "Teléfono inválido" });
+      return z.NEVER;
+    }
+    return n;
+  });
+
+const bookingInput = z.object({
+  bookingEnabled: z.boolean(),
+  bookingRequiresApproval: z.boolean(),
+  bookingSlotMinutes: z.number().int().refine((n) => (BOOKING_SLOT_OPTIONS as readonly number[]).includes(n), "Intervalo inválido"),
+  bookingMinNoticeMinutes: z.number().int().min(0).max(10_080),
+  bookingMaxDays: z.number().int().min(1).max(BOOKING_MAX_DAYS_LIMIT),
+  bookingMessage: optionalText(600),
+  bookingStaffIds: z.array(z.string().trim().min(1).max(100)).max(100),
+  weeklyHours: z.unknown().transform((v, ctx) => {
+    const clean = cleanWeeklyHours(v);
+    if (!clean) {
+      ctx.addIssue({ code: "custom", message: "Horario inválido: revisa que cada tramo termine después de empezar y no se crucen" });
+      return z.NEVER;
+    }
+    return clean;
+  }),
+  closedDates: z.array(z.string().refine(isIsoDate, "Fecha inválida")).max(366),
+  alertEmail: emailField,
+  alertPhone: phoneOrNull,
+});
+
 export const agenda = new Hono<AppEnv>()
   .use("*", canUse)
   .get("/settings", async (c) => c.json({ data: await c.get("run")((tx) => loadSettings(tx)) }))
@@ -418,6 +492,30 @@ export const agenda = new Hono<AppEnv>()
       return loadSettings(tx);
     });
     return c.json({ data });
+  })
+  /** Portal de reservas: horario, modo (con aprobación o directo), quiénes reciben reservas y a dónde avisar. */
+  .put("/booking", canAdmin, zv("json", bookingInput), async (c) => {
+    const input = c.req.valid("json");
+    const orgId = c.get("organizationId");
+    const staff = new Set((await staffOf(c)).map((s) => s.id));
+    const data = {
+      ...input,
+      bookingStaffIds: [...new Set(input.bookingStaffIds)].filter((id) => staff.has(id)),
+      closedDates: [...new Set(input.closedDates)].sort(),
+    };
+    const saved = await c.get("run")(async (tx) => {
+      await tx.appointmentSettings.upsert({ where: { organizationId: orgId }, create: { ...data, organizationId: orgId }, update: data });
+      await tx.auditLog.create({
+        data: auditEntry(c, "agenda.booking", "appointment_settings", orgId, { enabled: data.bookingEnabled, approval: data.bookingRequiresApproval }),
+      });
+      return loadSettings(tx);
+    });
+    return c.json({ data: saved });
+  })
+  /** Dirección del portal de esta empresa (el slug es fijo). */
+  .get("/booking/link", async (c) => {
+    const org = await c.get("deps").prisma.organization.findUnique({ where: { id: c.get("organizationId") }, select: { slug: true } });
+    return c.json({ data: { slug: org?.slug ?? null } });
   })
   .get("/services", async (c) => {
     const rows = await c.get("db").appointmentService.findMany({ orderBy: [{ active: "desc" }, { name: "asc" }] });

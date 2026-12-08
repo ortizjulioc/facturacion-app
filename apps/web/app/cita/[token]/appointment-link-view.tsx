@@ -75,7 +75,7 @@ export function AppointmentLinkView({ token }: { token: string }) {
         ) : (
           <article className="overflow-hidden rounded-2xl border border-zinc-200 bg-surface shadow-pop dark:border-zinc-800">
             <header className="bg-ink-950 px-6 py-5 text-white">
-              <p className="text-sm text-ink-400">Tu cita en</p>
+              <p className="text-sm text-ink-400">{v.status === "REQUESTED" ? "Tu solicitud de cita en" : "Tu cita en"}</p>
               <h1 className="font-display text-2xl leading-tight font-semibold">{v.businessName || "el negocio"}</h1>
             </header>
             <div className="space-y-5 p-6">
@@ -108,12 +108,20 @@ export function AppointmentLinkView({ token }: { token: string }) {
                 )}
               </ul>
 
+              {v.status === "REQUESTED" && v.canChange && (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  Tu solicitud espera la aprobación del negocio. Te avisaremos por mensaje cuando la confirme.
+                </p>
+              )}
+
               <ErrorNote message={error} />
 
               {v.canChange ? (
                 askCancel ? (
                   <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40">
-                    <p className="text-sm font-medium">¿Seguro que quieres cancelar la cita?</p>
+                    <p className="text-sm font-medium">
+                      {v.status === "REQUESTED" ? "¿Seguro que quieres retirar la solicitud?" : "¿Seguro que quieres cancelar la cita?"}
+                    </p>
                     <div className="flex gap-2">
                       <Button variant="danger" disabled={busy} onClick={() => act("cancel")}>
                         Sí, cancelar
@@ -125,21 +133,21 @@ export function AppointmentLinkView({ token }: { token: string }) {
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2 sm:flex-row">
-                    {v.status !== "CONFIRMED" && (
+                    {v.status === "SCHEDULED" && (
                       <Button className="flex-1" disabled={busy} onClick={() => act("confirm")}>
                         <CalendarCheck2 className="size-4" aria-hidden />
                         Confirmar asistencia
                       </Button>
                     )}
                     <Button variant="secondary" className="flex-1" disabled={busy} onClick={() => setAskCancel(true)}>
-                      No podré ir
+                      {v.status === "REQUESTED" ? "Retirar solicitud" : "No podré ir"}
                     </Button>
                   </div>
                 )
               ) : (
                 <p className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-zinc-600 dark:text-zinc-400">
                   {v.status === "CANCELLED"
-                    ? "Esta cita está cancelada. Si quieres otra fecha, comunícate con el negocio."
+                    ? "Esta cita está cancelada. Si quieres otra fecha, reserva de nuevo o comunícate con el negocio."
                     : v.status === "CONFIRMED" || v.status === "SCHEDULED"
                       ? "La cita ya empezó o pasó."
                       : "Esta cita ya se cerró."}

@@ -86,6 +86,7 @@ export function layoutLanes<T extends { id: string; startsAt: string; endsAt: st
 }
 
 export const STATUS_TONE: Record<string, "neutral" | "success" | "warning" | "danger" | "info"> = {
+  REQUESTED: "warning",
   SCHEDULED: "info",
   CONFIRMED: "success",
   COMPLETED: "neutral",
@@ -98,6 +99,9 @@ export const NOTICE_KIND_LABEL: Record<string, string> = {
   REMINDER: "Recordatorio",
   RESCHEDULE: "Cambio de hora",
   CANCELLATION: "Cancelación",
+  REQUEST_RECEIVED: "Solicitud recibida",
+  REQUEST_DECLINED: "Solicitud rechazada",
+  BOOKING_ALERT: "Aviso a la empresa",
 };
 
 export const NOTICE_STATE: Record<string, { label: string; tone: "neutral" | "success" | "warning" | "danger" | "info" }> = {

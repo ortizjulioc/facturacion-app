@@ -29,3 +29,10 @@ function subscribeNarrow(onChange: () => void) {
   mq.addEventListener("change", onChange);
   return () => mq.removeEventListener("change", onChange);
 }
+
+/** El origen de la página ("https://salon.example"). En el servidor, cadena vacía. */
+export function useOrigin(): string {
+  return useSyncExternalStore(noSubscribe, () => window.location.origin, () => "");
+}
+
+const noSubscribe = () => () => {};

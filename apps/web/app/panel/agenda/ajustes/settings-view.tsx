@@ -30,8 +30,13 @@ import { cx } from "@/lib/styles";
 import { useInterval } from "@/lib/use-interval";
 import { useQuery } from "@/lib/use-query";
 import type { Service, Settings } from "../data";
+import { BookingCard } from "./booking-card";
 
-const loadServices = async () => (await unwrap(await api.v1.agenda.services.$get())).data;
+const loadServices = async () => {
+  const [services, staff] = await Promise.all([api.v1.agenda.services.$get().then(unwrap), api.v1.appointments.staff.$get().then(unwrap)]);
+  return { services: services.data, staff: staff.data };
+};
+type Staff = Awaited<ReturnType<typeof loadServices>>["staff"];
 const loadSettings = async () => (await unwrap(await api.v1.agenda.settings.$get())).data;
 const loadChannels = async () => (await unwrap(await api.v1.agenda.channels.$get())).data;
 type Channels = Awaited<ReturnType<typeof loadChannels>>;
@@ -54,12 +59,13 @@ export function AgendaSettingsView() {
         </Link>
         <PageHeader
           title="Ajustes de la agenda"
-          description="Servicios que se agendan, cuándo salen los recordatorios y por dónde."
+          description="Reservas en línea, servicios, cuándo salen los recordatorios y por dónde."
         />
       </div>
-      <ChannelsCard />
-      <SettingsCard />
+      <BookingCard />
       <ServicesCard />
+      <SettingsCard />
+      <ChannelsCard />
     </div>
   );
 }
@@ -407,19 +413,20 @@ function ServicesCard() {
               <th className={tableStyles.th}>Servicio</th>
               <th className={tableStyles.th}>Duración</th>
               <th className={tableStyles.th}>Precio</th>
+              <th className={tableStyles.th}>En línea</th>
               <th className={tableStyles.th}>Estado</th>
               <th className={tableStyles.th} />
             </tr>
           </thead>
           <tbody>
-            {services.data?.length === 0 && (
+            {services.data?.services.length === 0 && (
               <tr>
-                <td colSpan={5}>
+                <td colSpan={6}>
                   <EmptyState>Aún no hay servicios. Puedes agendar sin ellos, pero ayudan a ordenar la agenda.</EmptyState>
                 </td>
               </tr>
             )}
-            {services.data?.map((s) => (
+            {services.data?.services.map((s) => (
               <tr key={s.id} className={cx(!s.active && "text-zinc-500")}>
                 <td className={tableStyles.td}>
                   <span className="flex items-center gap-2.5 font-medium">
@@ -429,6 +436,23 @@ function ServicesCard() {
                 </td>
                 <td className={tableStyles.td}>{s.durationMinutes} min</td>
                 <td className={tableStyles.td}>{s.price ? money(s.price) : "—"}</td>
+                <td className={tableStyles.td}>
+                  {s.bookable ? (
+                    <span className="text-sm">
+                      Sí
+                      {s.staffUserIds.length > 0 && (
+                        <span className="block text-xs text-zinc-500 dark:text-zinc-400">
+                          {s.staffUserIds
+                            .map((id) => services.data?.staff.find((p) => p.id === id)?.name)
+                            .filter(Boolean)
+                            .join(", ")}
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    <span className="text-sm text-zinc-500">No</span>
+                  )}
+                </td>
                 <td className={tableStyles.td}>
                   {s.active ? <Badge tone="success">Activo</Badge> : <Badge>Inactivo</Badge>}
                 </td>
@@ -448,6 +472,7 @@ function ServicesCard() {
       {editing && (
         <ServiceModal
           service={editing === "new" ? null : editing}
+          staff={services.data?.staff ?? []}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -459,12 +484,25 @@ function ServicesCard() {
   );
 }
 
-function ServiceModal({ service, onClose, onSaved }: { service: Service | null; onClose: () => void; onSaved: () => void }) {
+function ServiceModal({
+  service,
+  staff,
+  onClose,
+  onSaved,
+}: {
+  service: Service | null;
+  staff: Staff;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const { toast } = useDialogs();
   const [name, setName] = useState(service?.name ?? "");
   const [duration, setDuration] = useState(String(service?.durationMinutes ?? 30));
   const [price, setPrice] = useState(service?.price ?? "");
   const [color, setColor] = useState(service?.color ?? COLORS[0]!);
+  const [description, setDescription] = useState(service?.description ?? "");
+  const [bookable, setBookable] = useState(service?.bookable ?? true);
+  const [staffUserIds, setStaffUserIds] = useState<string[]>(service?.staffUserIds ?? []);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -472,7 +510,15 @@ function ServiceModal({ service, onClose, onSaved }: { service: Service | null; 
     e.preventDefault();
     setSaving(true);
     setError(null);
-    const json = { name, durationMinutes: Number(duration), price: price.trim() || null, color };
+    const json = {
+      name,
+      durationMinutes: Number(duration),
+      price: price.trim() || null,
+      color,
+      description: description.trim() || null,
+      bookable,
+      staffUserIds,
+    };
     try {
       if (service) await unwrap(await api.v1.agenda.services[":id"].$patch({ param: { id: service.id }, json }));
       else await unwrap(await api.v1.agenda.services.$post({ json }));
@@ -505,6 +551,28 @@ function ServiceModal({ service, onClose, onSaved }: { service: Service | null; 
             <Input inputMode="decimal" placeholder="0.00" value={price} onChange={(e) => setPrice(e.target.value)} />
           </Field>
         </div>
+        <Field label="Descripción para el portal (opcional)">
+          <Textarea rows={2} maxLength={300} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Incluye lavado y secado" />
+        </Field>
+        <Checkbox label="Se puede reservar en línea" checked={bookable} onChange={(e) => setBookable(e.target.checked)} />
+        {bookable && staff.length > 1 && (
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">Quién lo atiende en el portal</legend>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">Sin marcar a nadie, lo atiende cualquiera de los que reciben reservas.</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {staff.map((p) => (
+                <Checkbox
+                  key={p.id}
+                  label={p.name}
+                  checked={staffUserIds.includes(p.id)}
+                  onChange={(e) =>
+                    setStaffUserIds((cur) => (e.target.checked ? [...cur, p.id] : cur.filter((x) => x !== p.id)))
+                  }
+                />
+              ))}
+            </div>
+          </fieldset>
+        )}
         <fieldset>
           <legend className="mb-2 text-sm font-medium">Color</legend>
           <div className="flex flex-wrap gap-2">

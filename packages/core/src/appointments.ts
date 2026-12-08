@@ -7,10 +7,18 @@
 export const APP_TIME_ZONE = "America/Santo_Domingo";
 
 export type NoticeChannel = "EMAIL" | "WHATSAPP";
-export type NoticeKind = "CONFIRMATION" | "REMINDER" | "RESCHEDULE" | "CANCELLATION";
-export type AppointmentStatus = "SCHEDULED" | "CONFIRMED" | "COMPLETED" | "CANCELLED" | "NO_SHOW";
+export type NoticeKind =
+  | "CONFIRMATION"
+  | "REMINDER"
+  | "RESCHEDULE"
+  | "CANCELLATION"
+  | "REQUEST_RECEIVED"
+  | "REQUEST_DECLINED"
+  | "BOOKING_ALERT";
+export type AppointmentStatus = "REQUESTED" | "SCHEDULED" | "CONFIRMED" | "COMPLETED" | "CANCELLED" | "NO_SHOW";
 
 export const APPOINTMENT_STATUS_LABEL: Record<AppointmentStatus, string> = {
+  REQUESTED: "Por aprobar",
   SCHEDULED: "Agendada",
   CONFIRMED: "Confirmada",
   COMPLETED: "Atendida",
@@ -20,6 +28,9 @@ export const APPOINTMENT_STATUS_LABEL: Record<AppointmentStatus, string> = {
 
 /** Estados en que la cita sigue en pie (ocupa el horario y recibe recordatorios). */
 export const ACTIVE_APPOINTMENT_STATUSES: readonly AppointmentStatus[] = ["SCHEDULED", "CONFIRMED"];
+
+/** Estados que apartan el horario: las activas y las solicitudes que esperan aprobación. */
+export const BLOCKING_APPOINTMENT_STATUSES: readonly AppointmentStatus[] = ["REQUESTED", "SCHEDULED", "CONFIRMED"];
 
 // ───────────── Teléfonos ─────────────
 
@@ -122,9 +133,12 @@ export function planCancellationNotices(input: {
   now: Date;
   sendConfirmation: boolean;
   targets: NoticeTargets;
+  /** REQUEST_DECLINED cuando lo que se cancela es una solicitud del portal. */
+  kind?: "CANCELLATION" | "REQUEST_DECLINED";
 }): PlannedNotice[] {
   if (!input.sendConfirmation || input.startsAt.getTime() <= input.now.getTime()) return [];
-  return noticeRecipients(input.targets).map((r) => ({ ...r, kind: "CANCELLATION" as const, sendAt: input.now }));
+  const kind = input.kind ?? "CANCELLATION";
+  return noticeRecipients(input.targets).map((r) => ({ ...r, kind, sendAt: input.now }));
 }
 
 /** Dos intervalos [inicio, fin) se cruzan. */
@@ -175,8 +189,13 @@ export type NoticeContent = {
   extraMessage: string | null;
   /** Enlace para confirmar o cancelar (si la instancia sabe su dirección pública). */
   link: string | null;
+  /** Motivo, en los avisos de solicitud rechazada. */
+  reason?: string | null;
   timeZone?: string;
 };
+
+/** Avisos que se le mandan al cliente cuando la cita se cae (sin recordatorio ni enlace para confirmar). */
+const CLOSING_KINDS: readonly NoticeKind[] = ["CANCELLATION", "REQUEST_DECLINED"];
 
 export type RenderedNotice = { subject: string; text: string; html: string };
 
@@ -195,32 +214,52 @@ export function renderNotice(kind: NoticeKind, c: NoticeContent, now: Date): Ren
   const what = c.serviceName ? `tu cita de ${c.serviceName}` : "tu cita";
   const hello = `Hola ${firstName(c.contactName)},`;
 
+  const dateTime = `${formatLongDate(c.startsAt, tz)}, ${formatTime(c.startsAt, tz)}`;
+  const request = c.serviceName ? `tu solicitud de cita de ${c.serviceName}` : "tu solicitud de cita";
   const opening = {
     CONFIRMATION: `${what} en ${c.businessName} quedó agendada para ${when}.`,
     REMINDER: `te recordamos ${what} en ${c.businessName} ${when}.`,
     RESCHEDULE: `${what} en ${c.businessName} cambió: ahora es ${when}.`,
     CANCELLATION: `${what} en ${c.businessName} de ${when} fue cancelada.`,
-  }[kind];
+    REQUEST_RECEIVED: `recibimos ${request} en ${c.businessName} para ${when}. Te avisaremos en cuanto la confirmemos.`,
+    REQUEST_DECLINED: `no pudimos aceptar ${request} en ${c.businessName} para ${when}.`,
+    BOOKING_ALERT: `hay una cita nueva para ${when}.`,
+  }[kind].replace(/\.\./g, "."); // "3:00 p. m.." → "3:00 p. m."
   const subject = {
-    CONFIRMATION: `Cita agendada: ${formatLongDate(c.startsAt, tz)}, ${formatTime(c.startsAt, tz)}`,
+    CONFIRMATION: `Cita agendada: ${dateTime}`,
     REMINDER: `Recordatorio de tu cita ${when}`,
-    RESCHEDULE: `Tu cita cambió: ${formatLongDate(c.startsAt, tz)}, ${formatTime(c.startsAt, tz)}`,
+    RESCHEDULE: `Tu cita cambió: ${dateTime}`,
     CANCELLATION: `Cita cancelada: ${formatLongDate(c.startsAt, tz)}`,
+    REQUEST_RECEIVED: `Solicitud de cita recibida: ${dateTime}`,
+    REQUEST_DECLINED: `No pudimos aceptar tu solicitud: ${dateTime}`,
+    BOOKING_ALERT: `Cita nueva: ${dateTime}`,
   }[kind];
 
+  const closingKind = CLOSING_KINDS.includes(kind);
   const details: string[] = [];
-  if (kind !== "CANCELLATION") {
+  if (!closingKind) {
     if (c.staffName) details.push(`Te atiende: ${c.staffName}`);
     if (c.place) details.push(`Lugar: ${c.place}`);
   }
-  const linkLine = c.link && kind !== "CANCELLATION" ? `Confirma o cancela aquí: ${c.link}` : null;
-  const closing = kind === "CANCELLATION" ? "Si quieres agendar de nuevo, contáctanos." : null;
+  if (kind === "REQUEST_DECLINED" && c.reason?.trim()) details.push(`Motivo: ${c.reason.trim()}`);
+  const linkLine =
+    c.link && !closingKind
+      ? kind === "REQUEST_RECEIVED"
+        ? `Puedes verla o cancelarla aquí: ${c.link}`
+        : `Confirma o cancela aquí: ${c.link}`
+      : null;
+  const closing =
+    kind === "CANCELLATION"
+      ? "Si quieres agendar de nuevo, contáctanos."
+      : kind === "REQUEST_DECLINED"
+        ? "Si quieres, elige otra hora o contáctanos."
+        : null;
 
   // WhatsApp / texto plano.
   const capitalized = opening.charAt(0).toUpperCase() + opening.slice(1);
   const lines = [hello, kind === "REMINDER" ? opening : capitalized];
   if (details.length) lines.push("", ...details);
-  if (c.extraMessage && kind !== "CANCELLATION") lines.push("", c.extraMessage.trim());
+  if (c.extraMessage && !closingKind) lines.push("", c.extraMessage.trim());
   if (linkLine) lines.push("", linkLine);
   if (closing) lines.push("", closing);
   const text = lines.join("\n");
@@ -240,9 +279,9 @@ export function renderNotice(kind: NoticeKind, c: NoticeContent, now: Date): Ren
           })
           .join("")}</table>`
       : "",
-    c.extraMessage && kind !== "CANCELLATION" ? p(c.extraMessage.trim()) : "",
+    c.extraMessage && !closingKind ? p(c.extraMessage.trim()) : "",
     linkLine && c.link
-      ? `<p style="margin:20px 0"><a href="${escapeHtml(c.link)}" style="background:#0b6e91;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;display:inline-block">Confirmar o cancelar</a></p>`
+      ? `<p style="margin:20px 0"><a href="${escapeHtml(c.link)}" style="background:#0b6e91;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;display:inline-block">${kind === "REQUEST_RECEIVED" ? "Ver mi solicitud" : "Confirmar o cancelar"}</a></p>`
       : "",
     closing ? p(closing) : "",
     `</div>`,
@@ -256,4 +295,56 @@ export function whatsappText(kind: NoticeKind, c: NoticeContent, now: Date): str
   const tz = c.timeZone ?? APP_TIME_ZONE;
   const when = describeWhen(c.startsAt, now, tz);
   return renderNotice(kind, c, now).text.replace(when, `*${when}*`);
+}
+
+// ───────────── Aviso a la empresa ─────────────
+
+export type BookingAlertContent = {
+  businessName: string;
+  contactName: string;
+  contactPhone: string | null;
+  contactEmail: string | null;
+  serviceName: string | null;
+  staffName: string | null;
+  startsAt: Date;
+  notes: string | null;
+  /** true: es una solicitud que hay que aprobar. */
+  needsApproval: boolean;
+  /** Enlace a la agenda del panel. */
+  link: string | null;
+  timeZone?: string;
+};
+
+/** Aviso a la empresa de una reserva hecha desde el portal (por correo o al WhatsApp de la empresa). */
+export function renderBookingAlert(c: BookingAlertContent, now: Date): RenderedNotice {
+  const tz = c.timeZone ?? APP_TIME_ZONE;
+  const when = describeWhen(c.startsAt, now, tz);
+  const headline = c.needsApproval ? `Solicitud de cita por aprobar para ${when}.` : `Cita nueva reservada en línea para ${when}.`;
+  const details = [
+    `Cliente: ${c.contactName}`,
+    c.contactPhone ? `Teléfono: ${formatPhone(c.contactPhone)}` : null,
+    c.contactEmail ? `Correo: ${c.contactEmail}` : null,
+    c.serviceName ? `Servicio: ${c.serviceName}` : null,
+    c.staffName ? `Con: ${c.staffName}` : null,
+    c.notes?.trim() ? `Nota: ${c.notes.trim()}` : null,
+  ].filter((d): d is string => d !== null);
+  const action = c.link ? `${c.needsApproval ? "Apruébala o recházala" : "Mírala"} en la agenda: ${c.link}` : null;
+  const text = [headline, "", ...details, ...(action ? ["", action] : [])].join("\n");
+  const subject = `${c.needsApproval ? "Solicitud de cita" : "Cita nueva"}: ${c.contactName}, ${formatLongDate(c.startsAt, tz)} ${formatTime(c.startsAt, tz)}`;
+  const html = [
+    `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#14232c;max-width:520px">`,
+    `<p style="margin:0 0 16px;font-size:13px;color:#5b6b75">${escapeHtml(c.businessName)} · Reservas en línea</p>`,
+    `<p style="margin:0 0 12px"><strong>${escapeHtml(headline)}</strong></p>`,
+    `<table style="margin:0 0 12px;border-collapse:collapse">${details
+      .map((d) => {
+        const [k, ...v] = d.split(": ");
+        return `<tr><td style="padding:2px 12px 2px 0;color:#5b6b75">${escapeHtml(k!)}</td><td style="padding:2px 0">${escapeHtml(v.join(": "))}</td></tr>`;
+      })
+      .join("")}</table>`,
+    c.link
+      ? `<p style="margin:20px 0"><a href="${escapeHtml(c.link)}" style="background:#0b6e91;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;display:inline-block">${c.needsApproval ? "Aprobar o rechazar" : "Ver en la agenda"}</a></p>`
+      : "",
+    `</div>`,
+  ].join("");
+  return { subject, text, html };
 }

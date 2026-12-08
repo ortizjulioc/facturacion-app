@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState, type ReactNode } from "react";
-import { CalendarClock, Link2, Mail, MessageCircle, Pencil, UserRound } from "lucide-react";
+import { CalendarClock, Check, Globe, Link2, Mail, MessageCircle, Pencil, UserRound, X } from "lucide-react";
 import {
   APPOINTMENT_STATUS_LABEL,
   ACTIVE_APPOINTMENT_STATUSES,
@@ -15,9 +15,13 @@ import { CHANNEL_LABEL, NOTICE_KIND_LABEL, NOTICE_STATE, STATUS_TONE, longDay, t
 import { formatDateTime } from "@/lib/format";
 import { useNowMinute } from "@/lib/use-now";
 import { useQuery } from "@/lib/use-query";
-import { loadAppointment, serviceColor, type AppointmentDetail } from "./data";
+import { loadAppointment, serviceColor, setAppointmentStatus, type AppointmentDetail } from "./data";
+import { useRequestActions } from "./request-actions";
 
 type Status = AppointmentStatus;
+
+/** La persona cerró el diálogo de rechazo sin confirmar. */
+class DeclineSkipped extends Error {}
 
 export function AppointmentDetailModal({
   id,
@@ -31,6 +35,7 @@ export function AppointmentDetailModal({
   onEdit: (a: AppointmentDetail) => void;
 }) {
   const { confirm, prompt, toast } = useDialogs();
+  const requestActions = useRequestActions();
   const fetcher = useCallback(() => loadAppointment(id), [id]);
   const detail = useQuery(fetcher);
   const [busy, setBusy] = useState(false);
@@ -46,17 +51,14 @@ export function AppointmentDetailModal({
       detail.reload();
       onChanged();
     } catch (e) {
-      setError(errorMessage(e));
+      if (!(e instanceof DeclineSkipped)) setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
   }
 
-  const setStatus = (status: Status, reason?: string | null, done = "Cita actualizada") =>
-    run(
-      async () => unwrap(await api.v1.appointments[":id"].status.$post({ param: { id }, json: { status, reason: reason ?? null } })),
-      done,
-    );
+  const setStatus = (status: Exclude<Status, "REQUESTED">, reason?: string | null, done = "Cita actualizada") =>
+    run(() => setAppointmentStatus(id, status, { reason }), done);
 
   async function cancel() {
     const reason = await prompt({ title: "Cancelar la cita", label: "Motivo (opcional)", confirmLabel: "Cancelar cita" });
@@ -87,6 +89,28 @@ export function AppointmentDetailModal({
     }
   }
 
+  async function approve() {
+    setBusy(true);
+    setError(null);
+    try {
+      if (await requestActions.approve(id)) {
+        toast("Solicitud aprobada: se le avisó al cliente");
+        detail.reload();
+        onChanged();
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const decline = () =>
+    run(async () => {
+      if (!(await requestActions.decline(id))) throw new DeclineSkipped();
+    }, "Solicitud rechazada: se le avisó al cliente");
+
+  const requested = a?.status === "REQUESTED";
   const active = a ? ACTIVE_APPOINTMENT_STATUSES.includes(a.status as Status) : false;
   const now = useNowMinute();
   const upcoming = a && now !== null ? new Date(a.startsAt).getTime() > now : false;
@@ -99,6 +123,12 @@ export function AppointmentDetailModal({
         <div className="space-y-5">
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={STATUS_TONE[a.status]}>{APPOINTMENT_STATUS_LABEL[a.status as Status]}</Badge>
+            {a.bookedOnline && (
+              <span className="inline-flex items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+                <Globe className="size-3.5" aria-hidden />
+                Reservada en línea
+              </span>
+            )}
             {a.service && (
               <span className="inline-flex items-center gap-1.5 text-sm text-zinc-600 dark:text-zinc-300">
                 <span className="size-2.5 rounded-full" style={{ backgroundColor: serviceColor(a) }} aria-hidden />
@@ -141,8 +171,22 @@ export function AppointmentDetailModal({
             <p className="text-sm text-zinc-600 dark:text-zinc-400">Motivo de la cancelación: {a.cancelReason}</p>
           )}
 
+          {requested && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300/70 bg-amber-50/60 p-3 dark:border-amber-900/70 dark:bg-amber-950/20">
+              <p className="mr-auto text-sm">El cliente pidió esta hora desde el portal. ¿La aceptas?</p>
+              <Button disabled={busy} onClick={approve}>
+                <Check className="size-4" aria-hidden />
+                Aprobar
+              </Button>
+              <Button variant="secondary" disabled={busy} onClick={decline}>
+                <X className="size-4" aria-hidden />
+                Rechazar
+              </Button>
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-2">
-            {active && (
+            {(active || requested) && (
               <Button variant="secondary" disabled={busy} onClick={() => onEdit(a)}>
                 <Pencil className="size-4" aria-hidden />
                 Editar o mover
@@ -168,7 +212,7 @@ export function AppointmentDetailModal({
                 Cancelar cita
               </Button>
             )}
-            {!active && (
+            {!active && !requested && (
               <Button variant="secondary" disabled={busy} onClick={() => setStatus("SCHEDULED", null, "Cita reactivada")}>
                 Reactivar
               </Button>
