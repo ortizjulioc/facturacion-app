@@ -7910,6 +7910,10 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
       });
       expect((await json(await get("/v1/instance/modules", ownerCookie))).data.modules).toEqual(["caja"]);
       await login(input.ADMIN_EMAIL, input.ADMIN_PASSWORD, first.organization.id);
+      // Con --reset-passwords sí les pone las contraseñas de las variables.
+      const reset = await initInstance(prisma, { ...input, ADMIN_PASSWORD: "otra-clave-distinta-9" }, { resetPasswords: true });
+      expect(reset.admin).toMatchObject({ created: false, passwordReset: true });
+      await login(input.ADMIN_EMAIL, "otra-clave-distinta-9", first.organization.id);
 
       expect(() => readInstanceInput({ ...input, INSTANCE_MODULES: "caja,magia" } as never)).toThrow(/magia/);
       expect(() => readInstanceInput({ ...input, ADMIN_EMAIL: input.SUPERADMIN_EMAIL, INSTANCE_MODULES: "" } as never)).toThrow(

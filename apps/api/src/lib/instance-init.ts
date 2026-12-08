@@ -7,7 +7,8 @@ import { withTenant, type DbClient } from "@facturacion/db";
 /**
  * Prepara una instancia nueva (una por cliente): la empresa, el súper admin (el proveedor del sistema), el dueño y
  * unos roles de ejemplo. Es idempotente: si ya existen no los toca (ni contraseñas, ni módulos, ni roles), así puede
- * correr en cada arranque del contenedor.
+ * correr en cada arranque del contenedor. Con `resetPasswords` (`pnpm instance:init --reset-passwords`) les pone a
+ * los dos usuarios las contraseñas de las variables aunque ya existan.
  */
 
 const PASSWORD_MIN = 10;
@@ -72,13 +73,20 @@ const slugOf = (name: string) =>
 async function ensureUser(
   prisma: DbClient,
   data: { email: string; name: string; password: string; isSuperAdmin: boolean },
+  resetPassword = false,
 ) {
   const existing = await prisma.user.findUnique({ where: { email: data.email }, select: { id: true, isSuperAdmin: true } });
   if (existing) {
     if (data.isSuperAdmin && !existing.isSuperAdmin) {
       await prisma.user.update({ where: { id: existing.id }, data: { isSuperAdmin: true } });
     }
-    return { id: existing.id, created: false };
+    if (resetPassword) {
+      const password = await hashPassword(data.password);
+      const account = await prisma.account.findFirst({ where: { userId: existing.id, providerId: "credential" }, select: { id: true } });
+      if (account) await prisma.account.update({ where: { id: account.id }, data: { password } });
+      else await prisma.account.create({ data: { id: randomUUID(), accountId: existing.id, providerId: "credential", userId: existing.id, password } });
+    }
+    return { id: existing.id, created: false, passwordReset: resetPassword };
   }
   const id = randomUUID();
   await prisma.user.create({
@@ -87,7 +95,7 @@ async function ensureUser(
   await prisma.account.create({
     data: { id: randomUUID(), accountId: id, providerId: "credential", userId: id, password: await hashPassword(data.password) },
   });
-  return { id, created: true };
+  return { id, created: true, passwordReset: false };
 }
 
 async function ensureOwner(prisma: DbClient, organizationId: string, userId: string) {
@@ -98,7 +106,7 @@ async function ensureOwner(prisma: DbClient, organizationId: string, userId: str
   if (!member) await prisma.member.create({ data: { id: randomUUID(), organizationId, userId, role: "owner" } });
 }
 
-export async function initInstance(prisma: DbClient, input: InstanceInput) {
+export async function initInstance(prisma: DbClient, input: InstanceInput, opts: { resetPasswords?: boolean } = {}) {
   // La empresa de la instancia es la del súper admin o la del dueño; si ninguno tiene, se crea.
   let org = await prisma.organization.findFirst({
     where: { members: { some: { user: { email: { in: [input.SUPERADMIN_EMAIL, input.ADMIN_EMAIL] } } } } },
@@ -121,19 +129,19 @@ export async function initInstance(prisma: DbClient, input: InstanceInput) {
     name: input.SUPERADMIN_NAME,
     password: input.SUPERADMIN_PASSWORD,
     isSuperAdmin: true,
-  });
+  }, opts.resetPasswords);
   const admin = await ensureUser(prisma, {
     email: input.ADMIN_EMAIL,
     name: input.ADMIN_NAME,
     password: input.ADMIN_PASSWORD,
     isSuperAdmin: false,
-  });
+  }, opts.resetPasswords);
   await ensureOwner(prisma, org.id, superAdmin.id);
   await ensureOwner(prisma, org.id, admin.id);
 
   return {
     organization: { ...org, created: createdOrg },
-    superAdmin: { email: input.SUPERADMIN_EMAIL, created: superAdmin.created },
-    admin: { email: input.ADMIN_EMAIL, created: admin.created },
+    superAdmin: { email: input.SUPERADMIN_EMAIL, created: superAdmin.created, passwordReset: superAdmin.passwordReset },
+    admin: { email: input.ADMIN_EMAIL, created: admin.created, passwordReset: admin.passwordReset },
   };
 }
