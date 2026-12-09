@@ -111,6 +111,9 @@ export const getCompany = (db: Db): Company | null => {
   return raw ? (JSON.parse(raw) as Company) : null;
 };
 
+/** Serie con la que la caja numera lo que vende: la de la empresa (E = e-CF; B = NCF en papel). */
+export const currentSeries = (db: Db): "E" | "B" => getCompany(db)?.ncfSeries ?? "E";
+
 const like = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 
 /** Búsqueda por nombre, SKU o código de barras (solo productos activos). */

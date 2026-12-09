@@ -195,6 +195,8 @@ export type CatalogResponse = {
       municipality?: string | null;
       environment: string;
       requireShift?: boolean;
+      /** Serie con la que numera la empresa (una nube vieja no la envía: E). */
+      ncfSeries?: "E" | "B";
     } | null;
   };
   cursor: string;
@@ -209,6 +211,8 @@ export type CloudBlock = {
   id: string;
   terminalId: string;
   ecfType: "E31" | "E32" | "E34";
+  /** E = e-NCF; B = NCF en papel (una nube vieja no la envía: E). */
+  series?: "E" | "B";
   fromNumber: number;
   toNumber: number;
   nextNumber: number;

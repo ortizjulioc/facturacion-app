@@ -1,5 +1,5 @@
 import { HTTPException } from "hono/http-exception";
-import { buyerErrors, formatDop, isModifier, remainingCredit, TEXT_CORRECTION_CODE } from "@facturacion/core";
+import { buyerErrors, CONTINGENCY_REPLACEMENT_CODE, formatDop, isModifier, remainingCredit, seriesOf, TEXT_CORRECTION_CODE, type NcfSeries } from "@facturacion/core";
 import { auditRow } from "./audit";
 import { asSalesType, FULL, isCreditSale, type DocumentFull } from "./documents";
 import { allocateEncf } from "./encf";
@@ -134,13 +134,15 @@ export async function issueDocument(
       throw unprocessable("Abre un turno en esta caja antes de emitir comprobantes");
     }
   }
-  const encf = preset?.encf ?? (await allocateEncf(tx, draft.type, draft.terminalId));
+  const encf = preset?.encf ?? (await allocateEncf(tx, draft.type, draft.terminalId, issueSeries(draft, type, profile.ncfSeries)));
   const issuedAt = preset?.issuedAt ?? new Date();
+  // NCF en papel (serie B): no se firma ni se envía a la DGII; vale tal cual y se declara en el 607.
+  const paper = seriesOf(encf) === "B";
 
   // Si la empresa tiene certificado digital, el e-CF se firma en el mismo instante en que se emite. Una venta
   // de caja sin conexión ya ocurrió (y está impresa): si no se puede firmar, queda emitida sin firma y se firma después.
   let signature: Signature | null = null;
-  try {
+  if (!paper) try {
     if (preset?.local) {
       // La caja ya firmó (y el ticket lleva ese código de seguridad): se guarda su XML. Si no es válido se anota y
       // se firma aquí, aunque el código impreso ya no coincida con el del comprobante.
@@ -165,7 +167,7 @@ export async function issueDocument(
   // En producción un e-NCF sin firma no es un e-CF válido: no se emite (la transacción se deshace y no se gasta el
   // número). En pruebas sí, para poder trabajar sin certificado. La venta de una caja sin conexión ya ocurrió: se
   // firma después.
-  if (!signature && !preset && profile.environment === "PROD") {
+  if (!paper && !signature && !preset && profile.environment === "PROD") {
     throw unprocessable(
       draft.currency !== "DOP"
         ? "Los comprobantes en dólares aún no se pueden firmar: en producción no se emiten"
@@ -192,4 +194,19 @@ export async function issueDocument(
     }),
   });
   return issued;
+}
+
+/**
+ * Serie del número que tomará el comprobante: la que la empresa usa ahora, salvo dos casos que siempre son e-CF:
+ * la nota que modifica un e-CF (una nota sobre un e-CF debe ser electrónica) y el e-CF que reemplaza un comprobante
+ * de contingencia (código 4).
+ */
+export function issueSeries(
+  draft: { modificationCode: number | null; referencedEncf: string | null },
+  type: ReturnType<typeof asSalesType>,
+  current: NcfSeries,
+): NcfSeries {
+  if (!isModifier(type) && draft.modificationCode === CONTINGENCY_REPLACEMENT_CODE) return "E";
+  if (isModifier(type) && draft.referencedEncf && seriesOf(draft.referencedEncf) === "E") return "E";
+  return current;
 }

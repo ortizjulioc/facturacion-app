@@ -158,6 +158,15 @@ describe("tickets", () => {
     expect(online).not.toMatch(/Contingencia/);
   });
 
+  it("un NCF en papel (serie B) dice NCF, lleva su vencimiento y no la leyenda de contingencia", () => {
+    const b02 = receipt({ sale: { ...receipt().sale, encf: "B0200000801", status: "PENDING" }, ncfExpiry: "2027-06-30" });
+    const text = paper(receiptTicket(b02, { cols: 48 })).lines.join(" ");
+    expect(text).toContain("NCF: B0200000801");
+    expect(text).not.toContain("e-NCF");
+    expect(text).toContain("Válido hasta: 30/06/2027");
+    expect(text).not.toMatch(/Contingencia/);
+  });
+
   it("abre la gaveta al empezar si se pide, y solo corta si se pide", () => {
     const withDrawer = paper(receiptTicket(receipt(), { cols: 48, openDrawer: true }));
     expect(withDrawer.commands.slice(0, 3)).toEqual(["init", "page:19", "drawer"]); // antes de imprimir nada

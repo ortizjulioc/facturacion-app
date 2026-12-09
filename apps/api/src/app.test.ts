@@ -7290,6 +7290,118 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
     });
   });
 
+  describe("NCF en papel (serie B)", () => {
+    const Y = "/v1/sync";
+    const setSeries = (b: Billing, ncfSeries: "E" | "B", extra: Json = {}) =>
+      send("PUT", "/v1/company", { ...profileBody, ...extra, ncfSeries }, b.cookie);
+    async function papel(label: string) {
+      const b = await billing(label);
+      expect((await setSeries(b, "B")).status).toBe(200);
+      for (const [type, to] of [["E32", 50], ["E31", 50], ["E34", 50]] as const) {
+        expect((await post("/v1/sequences", seqBody(type, 1, to, { series: "B", expiresAt: "2027-12-31" }), b.cookie)).status).toBe(201);
+      }
+      return b;
+    }
+
+    it("emite con B02 sin firma ni envío, también en producción, y muestra el vencimiento", async () => {
+      const b = await papel("ncfb1");
+      expect((await json(await get("/v1/company", b.cookie))).data.ncfSeries).toBe("B");
+      expect((await setSeries(b, "B", { environment: "PROD" })).status).toBe(200);
+      const d = await createDraft(b);
+      const res = await issue(b, d.id);
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+      const doc = (await json(res)).data as Json;
+      expect(doc.encf).toBe("B0200000001");
+      expect(doc.ecf).toBeNull();
+      expect(doc.fiscalBlock).toMatch(/NCF en papel/);
+      expect(await withTenant(prisma, b.orgId).fiscalSubmission.count({ where: { documentId: doc.id } })).toBe(0);
+      expect((await json(await get(`/v1/documents/${doc.id}`, b.cookie))).data.sequenceExpiry).toBe("2027-12-31");
+      // No se firma: ni uno a uno ni en lote.
+      expect((await post(`/v1/documents/${doc.id}/sign`, {}, b.cookie)).status).toBe(422);
+      expect((await json(await post("/v1/documents/sign-pending", {}, b.cookie))).data.signed).toBe(0);
+      // Sin secuencia B vigente, el mensaje lo dice.
+      const e33 = await createDraft(b, { type: "E33", referencedDocumentId: doc.id, modificationCode: 3, notes: "Ajuste", lines: [{ name: "Ajuste", unitPrice: "10.00", tax: "EXENTO", quantity: "1" }], payments: [] });
+      expect(await error(await issue(b, e33.id))).toMatch(/NCF en papel.*B03/);
+    });
+
+    it("se cambia de serie cuando se quiera; las notas siguen la serie del comprobante que modifican", async () => {
+      const b = await papel("ncfb2");
+      const paper = (await json(await issue(b, (await createDraft(b)).id))).data as Json;
+      expect(paper.encf).toBe("B0200000001");
+      const nota = (type: string) => ({ type, referencedDocumentId: paper.id, modificationCode: 3, notes: "Devolución", lines: [{ productId: b.product.id, quantity: "1" }], payments: [] });
+      const b04 = (await json(await issue(b, (await createDraft(b, nota("E34"))).id))).data as Json;
+      expect(b04.encf).toBe("B0400000001");
+
+      // A la electrónica: lo nuevo toma e-NCF; lo ya emitido no cambia.
+      expect((await setSeries(b, "E")).status).toBe(200);
+      const sinRango = await issue(b, (await createDraft(b)).id);
+      expect(await error(sinRango)).toMatch(/No hay una secuencia vigente con números disponibles para E32/);
+      for (const type of ["E32", "E34"]) expect((await post("/v1/sequences", seqBody(type, 1, 50), b.cookie)).status).toBe(201);
+      const e32 = (await json(await issue(b, (await createDraft(b)).id))).data as Json;
+      expect(e32.encf).toBe("E320000000001");
+      // Una nota sobre el B02 ya en modo electrónico es un E34 que referencia el NCF en papel.
+      const e34 = (await json(await issue(b, (await createDraft(b, nota("E34"))).id))).data as Json;
+      expect(e34.encf).toBe("E340000000001");
+      expect(e34.referencedEncf).toBe("B0200000001");
+
+      // De vuelta al papel: una nota sobre el e-CF sigue siendo electrónica.
+      expect((await setSeries(b, "B")).status).toBe(200);
+      const sobreEcf = await createDraft(b, { type: "E34", referencedDocumentId: e32.id, modificationCode: 3, notes: "Devolución", lines: [{ productId: b.product.id, quantity: "1" }], payments: [] });
+      expect((await json(await issue(b, sobreEcf.id))).data.encf).toBe("E340000000002");
+      expect((await json(await issue(b, (await createDraft(b)).id))).data.encf).toBe("B0200000002");
+
+      const log = await withTenant(prisma, b.orgId).auditLog.findMany({ where: { action: "company.ncf_series" }, orderBy: { createdAt: "asc" } });
+      expect(log.map((l) => (l.data as Json).to)).toEqual(["B", "E", "B"]);
+
+      // El 607 incluye los NCF en papel junto a los e-CF.
+      const period = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Santo_Domingo" }).format(new Date()).slice(0, 7).replace("-", "");
+      const p607 = (await json(await get(`/v1/reports/dgii/607?period=${period}`, b.cookie))).data as Json;
+      // El formato acepta los NCF de 11 caracteres; lo único que reclama es el comprador de las notas (regla aparte).
+      expect((p607.errors as Json[]).filter((e) => !/comprador/.test(e.message))).toEqual([]);
+      expect((p607.errors as Json[]).map((e) => e.ref)).toContain("B0400000001");
+      expect(p607.consumerSummary.count).toBe(3);
+    });
+
+    it("secuencias: la serie B tiene su propia numeración, 8 dígitos y no se anula por e-CF", async () => {
+      const b = await papel("ncfb3");
+      expect((await post("/v1/sequences", seqBody("E32", 1, 50), b.cookie)).status).toBe(201); // mismos números, serie E
+      expect((await post("/v1/sequences", seqBody("E32", 40, 60, { series: "B" }), b.cookie)).status).toBe(409);
+      expect((await post("/v1/sequences", seqBody("E32", 100, 100_000_000, { series: "B" }), b.cookie)).status).toBe(400);
+      const seqs = (await json(await get("/v1/sequences", b.cookie))).data as Json[];
+      const b02 = seqs.find((s) => s.series === "B" && s.ecfType === "E32")!;
+      expect(seqs.filter((s) => s.ecfType === "E32").map((s) => s.series).sort()).toEqual(["B", "E"]);
+      expect((await patch(`/v1/sequences/${b02.id}`, { toNumber: 100_000_000 }, b.cookie)).status).toBe(422);
+      const annul = await post("/v1/sequences/annulments", { sequenceId: b02.id }, b.cookie);
+      expect(annul.status).toBe(422);
+      expect(await error(annul)).toMatch(/608/);
+    });
+
+    it("la caja recibe bloques B y sube ventas con NCF en papel", async () => {
+      const b = await papel("ncfb4");
+      const t = (await json(await post("/v1/terminals", { branchId: b.branch.id, name: "Caja 1", code: "C1" }, b.cookie))).data as Json;
+      const catalog = (await json(await get(`${Y}/catalog`, b.cookie))) as Json;
+      expect(catalog.data.company.ncfSeries).toBe("B");
+      const blk = (await json(await post(`${Y}/sequence-blocks`, { terminalId: t.id, ecfType: "E32", size: 10 }, b.cookie))).data as Json;
+      expect(blk).toMatchObject({ series: "B", fromNumber: 41, toNumber: 50 });
+      const sale = {
+        clientId: randomUUID(),
+        terminalId: t.id,
+        type: "E32",
+        encf: "B0200000041",
+        issuedAt: new Date().toISOString(),
+        lines: [{ productId: b.product.id, name: "Producto 118", quantity: "2", unitPrice: "118.00", tax: "ITBIS18", priceIncludesTax: true }],
+        payments: [{ method: "CASH", amount: "236.00" }],
+        total: "236.00",
+      };
+      const up = await post(`${Y}/sales`, sale, b.cookie);
+      expect(up.status, JSON.stringify(await up.clone().json())).toBe(201);
+      const doc = await withTenant(prisma, b.orgId).document.findFirstOrThrow({ where: { encf: "B0200000041" } });
+      expect(doc.signedAt).toBeNull();
+      // Un e-NCF del mismo número no pertenece al bloque B.
+      expect((await post(`${Y}/sales`, { ...sale, clientId: randomUUID(), encf: "E320000000042" }, b.cookie)).status).toBe(422);
+    });
+  });
+
   describe("bitácora", () => {
     it("registra cada cambio, de forma atómica con el cambio", async () => {
       const { cookie, orgId } = await owner("log");

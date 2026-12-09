@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { normalizeTaxId } from "@facturacion/core";
+import { NCF_SERIES, normalizeTaxId } from "@facturacion/core";
 import { auditEntry } from "../lib/audit";
 import { optionalText } from "../lib/schemas";
 import { certificateInfo, saveCertificate } from "../lib/signing";
@@ -20,6 +20,8 @@ const companyInput = z.object({
   email: z.email("Correo inválido").max(200).nullish(),
   phone: optionalText(30),
   environment: z.enum(["TEST", "CERT", "PROD"]),
+  /** Serie con la que se numera desde ahora: E (e-CF) o B (NCF en papel). Se puede cambiar cuando se quiera. */
+  ncfSeries: z.enum(NCF_SERIES).optional(),
   /** Exigir un turno abierto para vender desde una caja. */
   requireShift: z.boolean().optional(),
   /** Enviar cada e-CF firmado a la DGII de forma automática. */
@@ -81,6 +83,7 @@ export const company = new Hono<AppEnv>()
     const values = { ...input, rnc: rnc.value, email: input.email ?? null };
     const organizationId = c.get("organizationId");
     const data = await c.get("run")(async (tx) => {
+      const before = await tx.companyProfile.findFirst({ select: { ncfSeries: true } });
       const saved = await tx.companyProfile.upsert({
         where: { organizationId },
         create: { ...values, organizationId },
@@ -90,8 +93,14 @@ export const company = new Hono<AppEnv>()
         data: auditEntry(c, "company.update", "company_profile", saved.id, {
           rnc: saved.rnc,
           environment: saved.environment,
+          ncfSeries: saved.ncfSeries,
         }),
       });
+      if (before && before.ncfSeries !== saved.ncfSeries) {
+        await tx.auditLog.create({
+          data: auditEntry(c, "company.ncf_series", "company_profile", saved.id, { from: before.ncfSeries, to: saved.ncfSeries }),
+        });
+      }
       return saved;
     });
     return c.json({ data });

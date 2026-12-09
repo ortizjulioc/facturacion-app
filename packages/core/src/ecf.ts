@@ -91,6 +91,47 @@ export function parseEncf(encf: string): { type: AnyEcfType; sequence: bigint } 
   return { type: `E${m[1]}` as AnyEcfType, sequence };
 }
 
+/** Serie de numeración: E = comprobante electrónico (e-CF) y B = NCF tradicional en papel. */
+export const NCF_SERIES = ["E", "B"] as const;
+export type NcfSeries = (typeof NCF_SERIES)[number];
+
+/** Código del NCF serie B equivalente a cada tipo electrónico (B01 crédito fiscal, B02 consumo, B03/B04 notas, B11 compras, B13 gastos menores). */
+export const B_SERIES_CODE: Record<AnyEcfType, string> = { E31: "01", E32: "02", E33: "03", E34: "04", E41: "11", E43: "13" };
+
+/** Mayor secuencia de un NCF serie B (8 dígitos). */
+export const MAX_B_SEQUENCE = 99_999_999n;
+
+/** NCF serie B = "B" + tipo (2 dígitos) + secuencia (8 dígitos): B0200000001 (11 caracteres). */
+export function formatBNcf(type: AnyEcfType, sequence: bigint): string {
+  if (sequence < 1n || sequence > MAX_B_SEQUENCE) {
+    throw new Error("La secuencia del NCF serie B debe estar entre 1 y 99,999,999");
+  }
+  return `B${B_SERIES_CODE[type]}${sequence.toString().padStart(8, "0")}`;
+}
+
+/** Número de comprobante de la serie indicada: e-NCF (E…) o NCF en papel (B…). */
+export const formatNcf = (series: NcfSeries, type: AnyEcfType, sequence: bigint) =>
+  series === "B" ? formatBNcf(type, sequence) : formatEncf(type, sequence);
+
+const B_TYPE_BY_CODE = Object.fromEntries(Object.entries(B_SERIES_CODE).map(([t, code]) => [code, t])) as Record<string, AnyEcfType>;
+
+/** Lee un e-NCF o un NCF serie B de los tipos que el sistema emite; null si no tiene ese formato. */
+export function parseNcf(ncf: string): { series: NcfSeries; type: AnyEcfType; sequence: bigint } | null {
+  const e = parseEncf(ncf);
+  if (e) return { series: "E", ...e };
+  const m = /^B(\d{2})(\d{8})$/.exec(ncf);
+  const type = m ? B_TYPE_BY_CODE[m[1]!] : undefined;
+  if (!m || !type) return null;
+  const sequence = BigInt(m[2]!);
+  return sequence < 1n ? null : { series: "B", type, sequence };
+}
+
+/** Serie de un número ya asignado (los NCF en papel empiezan por B). */
+export const seriesOf = (ncf: string | null | undefined): NcfSeries => (ncf?.startsWith("B") ? "B" : "E");
+
+/** Código corto del tipo según la serie: E32 ↔ B02. */
+export const typeCode = (type: AnyEcfType, series: NcfSeries) => (series === "B" ? `B${B_SERIES_CODE[type]}` : type);
+
 export type BuyerInput = {
   docType: DocumentType | null;
   docNumber: string | null;

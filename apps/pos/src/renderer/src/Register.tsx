@@ -23,6 +23,7 @@ const money = (cents: bigint) => formatDop(cents);
 
 /** Pantalla de venta: catálogo a la izquierda, carrito y cobro a la derecha. Todo funciona sin internet. */
 export function Register({ state, reload }: { state: PosState; reload: () => void | Promise<void> }) {
+  const paperSeries = state.company?.ncfSeries === "B";
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [products, setProducts] = useState<LocalProduct[]>([]);
@@ -183,8 +184,12 @@ export function Register({ state, reload }: { state: PosState; reload: () => voi
           {state.pendingSales > 0 && <span className="badge warn">{state.pendingSales} por subir</span>}
           {state.shiftErrors.length > 0 && <span className="badge bad" title={state.shiftErrors.join(" · ")}>Turno sin subir</span>}
           {state.rejectedSales > 0 && <span className="badge bad">{state.rejectedSales} rechazadas</span>}
-          <span className={`badge ${low(state.numbers.E32) ? "bad" : ""}`} title="Números de e-NCF que quedan para consumo">E32: {state.numbers.E32}</span>
-          <span className={`badge ${low(state.numbers.E31) ? "bad" : ""}`} title="Números de e-NCF que quedan para crédito fiscal">E31: {state.numbers.E31}</span>
+          <span className={`badge ${low(state.numbers.E32) ? "bad" : ""}`} title="Números que quedan para consumo">
+            {paperSeries ? "B02" : "E32"}: {state.numbers.E32}
+          </span>
+          <span className={`badge ${low(state.numbers.E31) ? "bad" : ""}`} title="Números que quedan para crédito fiscal">
+            {paperSeries ? "B01" : "E31"}: {state.numbers.E31}
+          </span>
         </div>
         <div className="actions">
           {update?.phase === "ready" && (

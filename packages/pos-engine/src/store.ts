@@ -117,6 +117,10 @@ const MIGRATIONS: string[] = [
   -- e-CF firmado en la caja (sin conexión): se sube con la venta para que la nube guarde ESE XML, el del código del QR.
   ALTER TABLE sale ADD COLUMN ecf_xml TEXT;
   `,
+  /* 6 */ `
+  -- Serie del bloque: E = e-NCF; B = NCF en papel (B01, B02, B04). La caja numera con la serie que usa la empresa.
+  ALTER TABLE seq_block ADD COLUMN series TEXT NOT NULL DEFAULT 'E';
+  `,
 ];
 
 export function openDb(path: string): Db {

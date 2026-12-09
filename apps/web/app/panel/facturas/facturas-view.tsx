@@ -73,7 +73,7 @@ export function FacturasView({ initialStatus = "" }: { initialStatus?: string })
         <Field label="Buscar" className="min-w-56 flex-1">
           <Input
             type="search"
-            placeholder="e-NCF, cliente o RNC/cédula"
+            placeholder="NCF, cliente o RNC/cédula"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);

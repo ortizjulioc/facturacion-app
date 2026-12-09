@@ -3,7 +3,12 @@ import { toCents } from "./money";
 import {
   buyerErrors,
   CONSUMER_ID_THRESHOLD,
+  formatBNcf,
   formatEncf,
+  formatNcf,
+  parseNcf,
+  seriesOf,
+  typeCode,
   isModificationCode,
   isModifier,
   parseEncf,
@@ -101,5 +106,21 @@ describe("NCF en papel y reemplazo de contingencia", () => {
     expect(contingencyTypeOf("B0100000001")).toBe("E31");
     expect(contingencyTypeOf("B0200000001")).toBe("E32");
     expect(contingencyTypeOf("B0400000001")).toBeNull();
+  });
+});
+
+describe("NCF serie B", () => {
+  it("arma y lee números de papel equivalentes a cada tipo", () => {
+    expect(formatBNcf("E32", 1n)).toBe("B0200000001");
+    expect(formatNcf("B", "E34", 50n)).toBe("B0400000050");
+    expect(formatNcf("E", "E31", 7n)).toBe("E310000000007");
+    expect(parseNcf("B0100000009")).toEqual({ series: "B", type: "E31", sequence: 9n });
+    expect(parseNcf("B1300000002")).toEqual({ series: "B", type: "E43", sequence: 2n });
+    expect(parseNcf("E320000000003")).toEqual({ series: "E", type: "E32", sequence: 3n });
+    expect(parseNcf("B1500000001")).toBeNull();
+    expect(parseNcf("B0200000000")).toBeNull();
+    expect(() => formatBNcf("E32", 100_000_000n)).toThrow();
+    expect(seriesOf("B0200000001")).toBe("B");
+    expect(typeCode("E32", "B")).toBe("B02");
   });
 });

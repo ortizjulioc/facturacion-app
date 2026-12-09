@@ -5,7 +5,9 @@ import {
   ALL_ECF_LABELS,
   ALL_ECF_TYPES,
   formatTaxId,
+  typeCode,
   type AnyEcfType,
+  type NcfSeries,
 } from "@facturacion/core";
 import {
   Badge,
@@ -26,6 +28,7 @@ import { api, errorMessage, unwrap } from "@/lib/api";
 import { useQuery } from "@/lib/use-query";
 import { AnnulDialog, AnnulmentHistory } from "./annulments";
 import { CertificateCard } from "./certificate-card";
+import { SeriesCard } from "./series-card";
 
 const ENVIRONMENTS = [
   { value: "TEST", label: "Pruebas (TesteCF)" },
@@ -78,7 +81,7 @@ export function FiscalView() {
     <>
       <PageHeader
         title="Configuración fiscal"
-        description="Datos del emisor y rangos de e-NCF autorizados por la DGII."
+        description="Datos del emisor, tipo de facturación y rangos de comprobantes autorizados por la DGII."
       />
       <ErrorNote message={error ?? actionError} />
 
@@ -95,14 +98,18 @@ export function FiscalView() {
         )}
       </section>
 
-      {data?.company && <CertificateCard canManage={canManage} />}
+      {data?.company && <SeriesCard company={data.company} canManage={canManage} onSaved={reload} />}
+
+      {/* El certificado solo sirve para e-CF: con NCF en papel no se firma nada. */}
+      {data?.company?.ncfSeries === "E" && <CertificateCard canManage={canManage} />}
 
       <section className="space-y-4">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-medium">Secuencias de e-NCF</h2>
+            <h2 className="text-lg font-medium">Secuencias de comprobantes</h2>
             <p className="text-sm text-zinc-600 dark:text-zinc-400">
-              Cada tipo de comprobante necesita un rango vigente para poder emitirse.
+              Cada tipo de comprobante necesita un rango vigente para poder emitirse:{" "}
+              {data?.company?.ncfSeries === "B" ? "ahora se usan las de serie B (papel)." : "ahora se usan las de e-NCF."}
             </p>
           </div>
           {canManage && (
@@ -132,9 +139,10 @@ export function FiscalView() {
                     className={s.active && !expired && !exhausted ? "" : "opacity-60"}
                   >
                     <td className={tableStyles.td}>
-                      <span className="font-medium">{s.ecfType}</span>
+                      <span className="font-medium">{typeCode(s.ecfType as AnyEcfType, s.series)}</span>
                       <div className="text-xs text-zinc-500">
                         {ALL_ECF_LABELS[s.ecfType as AnyEcfType]}
+                        {s.series === "B" ? " · papel" : " · electrónico"}
                       </div>
                     </td>
                     <td className={`${tableStyles.td} font-mono text-xs`}>
@@ -170,7 +178,7 @@ export function FiscalView() {
                         <Button variant="ghost" onClick={() => toggleSequence(s)}>
                           {s.active ? "Desactivar" : "Activar"}
                         </Button>
-                        {s.remaining > 0 && !s.offline && (
+                        {s.remaining > 0 && !s.offline && s.series === "E" && (
                           <Button variant="ghost" onClick={() => setAnnulTarget(s)}>
                             Anular sobrantes
                           </Button>
@@ -210,6 +218,7 @@ export function FiscalView() {
       >
         {sequenceModal && (
           <SequenceForm
+            defaultSeries={data?.company?.ncfSeries ?? "E"}
             terminals={data?.terminals.filter((t) => t.active) ?? []}
             onDone={() => {
               setSequenceModal(false);
@@ -391,12 +400,15 @@ function CompanyForm({
 }
 
 function SequenceForm({
+  defaultSeries,
   terminals,
   onDone,
 }: {
+  defaultSeries: NcfSeries;
   terminals: Loaded["terminals"];
   onDone: () => void;
 }) {
+  const [series, setSeries] = useState<NcfSeries>(defaultSeries);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -411,6 +423,7 @@ function SequenceForm({
         await api.v1.sequences.$post({
           json: {
             ecfType: String(f.get("ecfType")) as AnyEcfType,
+            series,
             fromNumber: Number(f.get("fromNumber")),
             toNumber: Number(f.get("toNumber")),
             expiresAt: String(f.get("expiresAt")),
@@ -427,28 +440,36 @@ function SequenceForm({
 
   return (
     <form onSubmit={onSubmit} className="space-y-4">
-      <Field label="Tipo de comprobante">
-        <Select name="ecfType" defaultValue="E32">
-          {ALL_ECF_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {t} · {ALL_ECF_LABELS[t]}
-            </option>
-          ))}
-        </Select>
-      </Field>
+      <div className="grid grid-cols-2 gap-4">
+        <Field label="Serie">
+          <Select value={series} onChange={(e) => setSeries(e.target.value as NcfSeries)}>
+            <option value="B">Papel (NCF serie B)</option>
+            <option value="E">Electrónica (e-NCF)</option>
+          </Select>
+        </Field>
+        <Field label="Tipo de comprobante">
+          <Select name="ecfType" defaultValue="E32">
+            {ALL_ECF_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {typeCode(t, series)} · {ALL_ECF_LABELS[t]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
       <div className="grid grid-cols-2 gap-4">
         <Field label="Desde">
           <Input
             name="fromNumber"
             type="number"
             min={1}
-            max={9999999999}
+            max={series === "B" ? 99999999 : 9999999999}
             required
             defaultValue={1}
           />
         </Field>
         <Field label="Hasta">
-          <Input name="toNumber" type="number" min={1} max={9999999999} required />
+          <Input name="toNumber" type="number" min={1} max={series === "B" ? 99999999 : 9999999999} required />
         </Field>
       </div>
       <div className="grid grid-cols-2 gap-4">

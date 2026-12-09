@@ -8,6 +8,7 @@ import {
   DOCUMENT_TYPES,
   ECF_LABELS,
   ECF_TYPES,
+  typeCode,
   fromCents,
   isModifier,
   MODIFICATION_CODES,
@@ -42,10 +43,11 @@ import { useDebounced, useQuery } from "@/lib/use-query";
 // ───────────── Datos de apoyo ─────────────
 
 async function loadInit(docId?: string, referencedId?: string) {
-  const [branches, terminals, doc] = await Promise.all([
+  const [branches, terminals, doc, company] = await Promise.all([
     unwrap(await api.v1.branches.$get()),
     unwrap(await api.v1.terminals.$get({ query: {} })),
     docId ? unwrap(await api.v1.documents[":id"].$get({ param: { id: docId } })) : null,
+    unwrap(await api.v1.company.$get()),
   ]);
   const refId = doc?.data.referencedDocumentId ?? referencedId;
   const referenced = refId
@@ -56,6 +58,8 @@ async function loadInit(docId?: string, referencedId?: string) {
     terminals: terminals.data.filter((t) => t.active),
     doc: doc?.data ?? null,
     referenced: referenced?.data ?? null,
+    /** La empresa factura con NCF en papel (serie B): el comprobante tomará B01, B02… */
+    paperSeries: company.data?.ncfSeries === "B",
   };
 }
 type Init = Awaited<ReturnType<typeof loadInit>>;
@@ -391,7 +395,8 @@ function EditorForm({
           >
             {ECF_TYPES.map((t) => (
               <option key={t} value={t}>
-                {t} · {ECF_LABELS[t]}
+                {/* Una nota sobre un e-CF siempre es electrónica; lo demás toma la serie de la empresa. */}
+                {typeCode(t, init.paperSeries && !referenced?.encf?.startsWith("E") ? "B" : "E")} · {ECF_LABELS[t]}
               </option>
             ))}
           </Select>

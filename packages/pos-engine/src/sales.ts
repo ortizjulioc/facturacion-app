@@ -3,7 +3,7 @@ import {
   calculateDocument,
   DOCUMENT_TYPES,
   formatDop,
-  formatEncf,
+  formatNcf,
   fromCents,
   fromMilli,
   toCents,
@@ -12,7 +12,7 @@ import {
   type LineInput,
   type TaxCode,
 } from "@facturacion/core";
-import { getCompany, getCustomer, getProduct, type Company } from "./catalog";
+import { currentSeries, getCompany, getCustomer, getProduct, type Company } from "./catalog";
 import type { SaleSigner } from "./localsign";
 import { all, one, run, transaction, type Db } from "./store";
 
@@ -98,6 +98,8 @@ export type Receipt = {
   securityCode: string | null;
   signedAt: string | null;
   qr: string | null;
+  /** NCF en papel (serie B): vencimiento de su secuencia, que el comprobante impreso debe mostrar. */
+  ncfExpiry: string | null;
 };
 
 export type SaleCtx = {
@@ -113,24 +115,29 @@ export type SaleCtx = {
 
 export const todayDr = (now: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Santo_Domingo" }).format(now);
 
-/** Toma el siguiente número del bloque vigente que vence primero. Debe llamarse dentro de una transacción. */
-export function takeEncf(db: Db, type: SaleType, now: Date): string {
+/**
+ * Toma el siguiente número del bloque vigente que vence primero, de la serie indicada (por omisión, la que usa la
+ * empresa: e-NCF o NCF en papel). Debe llamarse dentro de una transacción.
+ */
+export function takeEncf(db: Db, type: SaleType, now: Date, series: "E" | "B" = currentSeries(db)): string {
   const row = one<{ n: number }>(
     db,
     `UPDATE seq_block SET next_number = next_number + 1
      WHERE id = (
        SELECT id FROM seq_block
-       WHERE ecf_type = ? AND next_number <= to_number AND expires_at >= ?
+       WHERE ecf_type = ? AND series = ? AND next_number <= to_number AND expires_at >= ?
        ORDER BY expires_at, from_number LIMIT 1
      )
      RETURNING next_number - 1 AS n`,
     type,
+    series,
     todayDr(now),
   );
   if (!row) {
-    throw new SaleError(`No quedan números de ${type} en esta caja. Conéctate a internet para pedir un bloque nuevo.`);
+    const label = series === "B" ? `NCF en papel ${type.replace("E3", "B0")}` : type;
+    throw new SaleError(`No quedan números de ${label} en esta caja. Conéctate a internet para pedir un bloque nuevo.`);
   }
-  return formatEncf(type, BigInt(row.n));
+  return formatNcf(series, type, BigInt(row.n));
 }
 
 const lineInputOf = (l: SalePayload["lines"][number]): LineInput => ({
@@ -244,6 +251,7 @@ export function createSale(db: Db, ctx: SaleCtx, input: SaleInput): Receipt {
 
 /** Firma la venta ya registrada. Devuelve el motivo si no se pudo (la venta queda igual, sin firma). */
 export function signLocally(db: Db, ctx: SaleCtx, id: string, payload: SalePayload): string | null {
+  if (payload.encf.startsWith("B")) return null; // NCF en papel: no lleva firma digital
   const outcome = ctx.sign?.(payload);
   if (!outcome) return null;
   if ("error" in outcome) return outcome.error;
@@ -366,6 +374,15 @@ function receiptOf(
     payments: payload.payments,
     cashierName,
     signWarning,
+    ncfExpiry: row.encf.startsWith("B")
+      ? (one<{ expires_at: string }>(
+          db,
+          "SELECT expires_at FROM seq_block WHERE series = 'B' AND ecf_type = ? AND from_number <= ? AND to_number >= ?",
+          row.type,
+          Number(row.encf.slice(3)),
+          Number(row.encf.slice(3)),
+        )?.expires_at ?? null)
+      : null,
     securityCode: row.security_code,
     signedAt: row.signed_at,
     qr: row.qr_url,

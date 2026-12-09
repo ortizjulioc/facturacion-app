@@ -101,6 +101,8 @@ export function InvoiceDetail({ id }: { id: string }) {
   const type = doc.type as EcfType;
   const cur = doc.currency;
   const draft = doc.status === "DRAFT";
+  // NCF en papel (serie B): no se firma ni se envía; vale tal cual. Un borrador tomará la serie que usa la empresa.
+  const paper = doc.encf ? doc.encf.startsWith("B") : company?.ncfSeries === "B";
 
   async function run(action: () => Promise<unknown>) {
     setActionError(null);
@@ -214,7 +216,7 @@ export function InvoiceDetail({ id }: { id: string }) {
                       Consultar ahora
                     </Button>
                   )}
-                  {!doc.ecf && canManage && doc.currency === "DOP" && (
+                  {!doc.ecf && !paper && canManage && doc.currency === "DOP" && (
                     <Button
                       variant="secondary"
                       disabled={busy}
@@ -275,11 +277,11 @@ export function InvoiceDetail({ id }: { id: string }) {
           <div className="text-right text-sm">
             <p className="font-medium">{ECF_LABELS[type]}</p>
             <p>
-              <span className="font-medium">e-NCF:</span> <span className="font-mono">{doc.encf ?? "Sin número (borrador)"}</span>
+              <span className="font-medium">{paper ? "NCF" : "e-NCF"}:</span> <span className="font-mono">{doc.encf ?? "Sin número (borrador)"}</span>
             </p>
             {/* Modelos de representación impresa de la DGII: vencimiento de la secuencia en el 31 y el 33; NCF modificado
                 y su motivo en las notas. */}
-            {(type === "E31" || type === "E33") && doc.sequenceExpiry && (
+            {(paper || type === "E31" || type === "E33") && doc.sequenceExpiry && (
               <p>
                 <span className="font-medium">Fecha Vencimiento:</span> {dmy(doc.sequenceExpiry)}
               </p>
@@ -421,7 +423,7 @@ export function InvoiceDetail({ id }: { id: string }) {
             </div>
           </div>
         </div>
-        {(doc.fiscal || doc.fiscalBlock) && !draft && (
+        {(doc.fiscal || doc.fiscalBlock) && !draft && !paper && (
           <section className="no-print space-y-1 rounded-xl border border-zinc-200 bg-surface shadow-card p-3 text-sm dark:border-zinc-800">
             <p className="text-xs uppercase tracking-wide text-zinc-500">
               Envío a la DGII{doc.fiscal?.kind === "RFCE" ? " · resumen de factura de consumo (RFCE)" : ""}
@@ -513,7 +515,7 @@ export function InvoiceDetail({ id }: { id: string }) {
             setenta y dos (72) horas.
           </p>
         )}
-        {!draft && !doc.ecf && (
+        {!draft && !doc.ecf && !paper && (
           <p className="text-sm font-medium italic">
             Documento no válido para fines fiscales: el comprobante electrónico aún no está firmado.
           </p>

@@ -115,7 +115,7 @@ export async function sequenceExpiry(tx: TenantTx, encf: string): Promise<string
   const parsed = parseEncf(encf);
   if (!parsed) return null;
   const seq = await tx.sequence.findFirst({
-    where: { ecfType: parsed.type, fromNumber: { lte: parsed.sequence }, toNumber: { gte: parsed.sequence } },
+    where: { series: "E", ecfType: parsed.type, fromNumber: { lte: parsed.sequence }, toNumber: { gte: parsed.sequence } },
     select: { expiresAt: true },
   });
   return seq ? seq.expiresAt.toISOString().slice(0, 10) : null;
@@ -250,6 +250,7 @@ export async function signIssued(tx: TenantTx, env: Env, organizationId: string,
   if (!doc) throw new HTTPException(404, { message: "Comprobante no encontrado" });
   if (doc.status === "DRAFT") throw new HTTPException(409, { message: "El comprobante aún no está emitido" });
   if (doc.signedAt) throw new HTTPException(409, { message: "El comprobante ya está firmado" });
+  if (doc.encf?.startsWith("B")) throw unprocessable("Es un NCF en papel (serie B): no lleva firma digital");
   const profile = await tx.companyProfile.findFirst();
   if (!profile) throw unprocessable("Registra los datos fiscales de la empresa");
   if (doc.currency !== "DOP") throw unprocessable("La firma de comprobantes en dólares aún no está disponible");

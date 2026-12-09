@@ -2,7 +2,7 @@ import { hasPermission } from "../middleware/tenant";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { DOCUMENT_TYPES, fromCents, parseEncf, toCents } from "@facturacion/core";
+import { DOCUMENT_TYPES, fromCents, parseNcf, toCents } from "@facturacion/core";
 import { Prisma } from "@facturacion/db";
 import { auditEntry } from "../lib/audit";
 import { buildDraft, documentDto, FULL, lineInput, paymentInput, type DocumentInput } from "../lib/documents";
@@ -66,6 +66,8 @@ const blockDto = (s: SequenceRow) => ({
   id: s.id,
   terminalId: s.terminalId,
   ecfType: s.ecfType,
+  /** E = e-NCF; B = NCF en papel (B01, B02, B04). */
+  series: s.series,
   fromNumber: Number(s.fromNumber),
   toNumber: Number(s.toNumber),
   /** Próximo número que la nube sabe sin usar (se actualiza al subir ventas). */
@@ -83,7 +85,7 @@ const saleBody = z.object({
   terminalId: z.uuid(),
   type: z.enum(SALES_TYPES),
   /** e-NCF que la caja ya asignó e imprimió, tomado de su bloque. */
-  encf: z.string().regex(/^E3[124]\d{10}$/, "e-NCF inválido"),
+  encf: z.string().regex(/^(E3[124]\d{10}|B0[124]\d{8})$/, "e-NCF inválido"),
   issuedAt: z.iso.datetime(),
   /** Quién vendió (identificado con su PIN en la caja). Debe ser miembro de la empresa. */
   cashierId: z.string().max(64).nullish(),
@@ -92,7 +94,7 @@ const saleBody = z.object({
   /** Notas de crédito: comprobante que se modifica y motivo (1 anula; 3 corrige montos / devolución parcial). */
   referencedEncf: z
     .string()
-    .regex(/^E3[123]\d{10}$/, "e-NCF del comprobante modificado inválido")
+    .regex(/^(E3[123]\d{10}|B0[123]\d{8})$/, "e-NCF del comprobante modificado inválido")
     .nullish(),
   modificationCode: z.number().int().min(1).max(3, "Una nota de débito o crédito usa los códigos 1 a 3").nullish(),
   /** La devolución trae mercancía: las líneas con inventario vuelven a las existencias. */
@@ -202,6 +204,8 @@ export const sync = new Hono<AppEnv>()
               municipality: company.municipality,
               environment: company.environment,
               requireShift: company.requireShift,
+              /** Serie con la que la caja numera lo que vende: E (e-CF) o B (NCF en papel). */
+              ncfSeries: company.ncfSeries,
             }
           : null,
       },
@@ -246,9 +250,12 @@ export const sync = new Hono<AppEnv>()
       const terminal = await tx.terminal.findFirst({ where: { id: input.terminalId, active: true } });
       if (!terminal) throw unprocessable("La caja no existe o está inactiva");
 
+      // El bloque sale de la serie con la que la empresa numera ahora (e-CF o NCF en papel).
+      const series = (await tx.companyProfile.findFirst({ select: { ncfSeries: true } }))?.ncfSeries ?? "E";
       const rows = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "sequence"
         WHERE "ecfType" = ${input.ecfType}::"EcfType"
+          AND "series" = ${series}::"NcfSeries"
           AND "active" AND NOT "offline" AND "terminalId" IS NULL
           AND "expiresAt" >= (now() AT TIME ZONE 'America/Santo_Domingo')::date
           AND ("toNumber" - "nextNumber" + 1) >= ${input.size}::bigint
@@ -258,7 +265,7 @@ export const sync = new Hono<AppEnv>()
       const pick = rows[0];
       if (!pick) {
         throw unprocessable(
-          `No hay un rango general con ${input.size} números disponibles de ${input.ecfType}. Registra otro rango autorizado o pide un bloque más pequeño.`,
+          `No hay un rango general con ${input.size} números disponibles de ${series === "B" ? `NCF en papel ${input.ecfType.replace("E3", "B0")}` : input.ecfType}. Registra otro rango autorizado o pide un bloque más pequeño.`,
         );
       }
       const general = await tx.sequence.findFirstOrThrow({ where: { id: pick.id } });
@@ -268,6 +275,7 @@ export const sync = new Hono<AppEnv>()
         data: {
           organizationId,
           ecfType: input.ecfType,
+          series,
           fromNumber: from,
           toNumber: from + BigInt(input.size) - 1n,
           nextNumber: from,
@@ -399,11 +407,11 @@ export const sync = new Hono<AppEnv>()
         ? await tx.cashShift.findFirst({ where: { clientId: input.shiftClientId }, select: { id: true } })
         : null;
 
-      const parsed = parseEncf(input.encf);
+      const parsed = parseNcf(input.encf);
       if (!parsed || parsed.type !== input.type) throw unprocessable("El e-NCF no corresponde al tipo de comprobante");
       const n = parsed.sequence;
       const block = await tx.sequence.findFirst({
-        where: { terminalId: terminal.id, offline: true, ecfType: input.type, fromNumber: { lte: n }, toNumber: { gte: n } },
+        where: { terminalId: terminal.id, offline: true, series: parsed.series, ecfType: input.type, fromNumber: { lte: n }, toNumber: { gte: n } },
       });
       if (!block) throw unprocessable(`El e-NCF ${input.encf} no pertenece a un bloque entregado a esta caja`);
       const used = await tx.document.findFirst({ where: { encf: input.encf }, select: { id: true } });

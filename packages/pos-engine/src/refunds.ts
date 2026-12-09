@@ -132,7 +132,8 @@ export function createRefund(db: Db, ctx: SaleCtx, input: RefundInput): Receipt 
   const payments = checkPayments([{ method: input.method, amount: fromCents(totals.total) }], totals.total, "El reembolso");
 
   return transaction(db, () => {
-    const encf = takeEncf(db, "E34", now);
+    // La nota va en la serie de la venta que modifica (una nota sobre un e-CF es electrónica; sobre un B02, un B04).
+    const encf = takeEncf(db, "E34", now, original.encf.startsWith("B") ? "B" : "E");
     const payload: SalePayload = {
       clientId: id,
       terminalId: ctx.terminalId,

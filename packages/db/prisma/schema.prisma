@@ -362,6 +362,12 @@ enum PaymentMethod {
 }
 
 /// Ambiente de la DGII: TesteCF (pruebas), CerteCF (certificación) o eCF (producción).
+/// Serie de los comprobantes: E = electrónicos (e-CF, 13 caracteres) o B = NCF tradicionales en papel (11 caracteres).
+enum NcfSeries {
+  E
+  B
+}
+
 enum EcfEnvironment {
   TEST
   CERT
@@ -382,6 +388,9 @@ model CompanyProfile {
   email               String?
   phone               String?
   environment         EcfEnvironment @default(TEST)
+  /// Serie con la que se numera lo que se emite desde ahora: E (e-CF firmado) o B (NCF en papel, sin firma ni envío).
+  /// Se puede cambiar en cualquier momento; lo ya emitido conserva su número.
+  ncfSeries           NcfSeries      @default(E)
   /// false: no se puede emitir un comprobante si falta existencia de un producto con inventario.
   allowNegativeStock  Boolean        @default(true)
   /// true: una caja solo puede vender con un turno abierto (la app de caja y la emisión en línea con caja lo exigen).
@@ -402,6 +411,8 @@ model Sequence {
   id             String              @id @default(uuid(7)) @db.Uuid
   organizationId String
   ecfType        EcfType
+  /// E = e-NCF (E31…); B = NCF en papel del tipo equivalente (B01 crédito fiscal, B02 consumo, B03, B04, B11, B13).
+  series         NcfSeries           @default(E)
   fromNumber     BigInt
   toNumber       BigInt
   /// Próximo número a asignar (from <= next <= to + 1).
@@ -418,7 +429,7 @@ model Sequence {
   terminal       Terminal?           @relation(fields: [terminalId], references: [id], onDelete: NoAction)
   annulments     SequenceAnnulment[]
 
-  @@unique([organizationId, ecfType, fromNumber])
+  @@unique([organizationId, series, ecfType, fromNumber])
   @@index([organizationId, ecfType, active])
   @@map("sequence")
 }

@@ -95,6 +95,15 @@ Panel → **Configuración fiscal** → sección «Datos de la empresa». Sin es
    - «Exigir autenticación a quienes me envían comprobantes electrónicos»: tus proveedores deben autenticarse con semilla y certificado antes de enviarte e-CF. Actívala solo si registraste la URL de autenticación en la DGII.
 5. Pulsa «Guardar datos».
 
+### 2.2.1 Tipo de facturación: NCF en papel o e-CF
+
+En **Configuración fiscal** → «Tipo de facturación» eliges con qué se numera lo que emites **desde ese momento**:
+
+- «Comprobantes en papel (NCF serie B)»: facturas B01 (crédito fiscal) y B02 (consumo), notas B04 (y B03), compras B11 y gastos menores B13, con las secuencias que te autorizó la DGII en la Oficina Virtual. No llevan firma ni QR, no se envían a la DGII y se declaran en el 607. El ticket y la factura impresa dicen «NCF» y la fecha «Válido hasta» de la secuencia.
+- «Facturación electrónica (e-CF)»: E31, E32, E34… firmados y enviados (lo que describen §2.3 y siguientes).
+
+Puedes cambiar cuando quieras (pide confirmación). Lo ya emitido conserva su número. Una nota de crédito sigue la serie de la factura que modifica: sobre un e-CF siempre es E34; sobre un B02 es B04 si sigues en papel, o un E34 que lo referencia si ya pasaste a e-CF. Necesitas secuencias vigentes **de la serie que uses** (§2.4). La caja se entera del cambio al sincronizar y pide bloques de la serie nueva.
+
 ### 2.3 Certificado digital (.p12)
 
 Aparece en **Configuración fiscal** cuando ya hay datos fiscales, en la sección «Certificado digital».
@@ -108,18 +117,19 @@ El archivo y la contraseña se guardan **cifrados** y no se pueden descargar. Si
 
 ### 2.4 Secuencias e-NCF
 
-En **Configuración fiscal** → «Secuencias de e-NCF». Cada tipo de comprobante necesita un rango vigente.
+En **Configuración fiscal** → «Secuencias de comprobantes». Cada tipo de comprobante necesita un rango vigente de la serie con la que facturas (§2.2.1).
 
 1. Pulsa «Nueva secuencia».
-2. «Tipo de comprobante»: E31, E32, E33, E34, E41 o E43.
-3. «Desde» / «Hasta»: el rango autorizado por la DGII.
-4. «Vence»: fecha de vencimiento que dio la DGII.
-5. «Aplica a»: «Toda la empresa» (lo normal) o una caja concreta.
-6. Pulsa «Registrar secuencia».
+2. «Serie»: «Papel (NCF serie B)» o «Electrónica (e-NCF)» (por defecto, la que usas).
+3. «Tipo de comprobante»: E31, E32, E33, E34, E41 o E43 (en papel se muestran como B01, B02, B03, B04, B11 y B13).
+4. «Desde» / «Hasta»: el rango autorizado por la DGII (en papel, hasta 99,999,999).
+5. «Vence»: fecha de vencimiento que dio la DGII.
+6. «Aplica a»: «Toda la empresa» (lo normal) o una caja concreta.
+7. Pulsa «Registrar secuencia».
 
 Mínimo para operar: **E32** (consumo), **E31** (crédito fiscal), **E34** (notas de crédito); **E33** si harás notas de débito; **E41/E43** si registrarás compras a informales o gastos menores. La caja toma sus bloques del **final** de los rangos generales de E31, E32 y E34 (ver §4.6).
 
-La tabla muestra «Tipo», «Rango», «Disponibles», «Vence» (con «Vencida») y «Aplica a» (con «Agotada» / «Inactiva»). Botones por fila: «Desactivar»/«Activar» y «Anular sobrantes» (ver §3.13). Las secuencias no se borran ni se pueden solapar.
+La tabla muestra «Tipo», «Rango», «Disponibles», «Vence» (con «Vencida») y «Aplica a» (con «Agotada» / «Inactiva»). Botones por fila: «Desactivar»/«Activar» y «Anular sobrantes» (ver §3.13; solo e-NCF: los NCF en papel sin usar se informan en el 608 desde la Oficina Virtual). Las secuencias no se borran ni se pueden solapar.
 
 ### 2.5 Sucursales y cajas
 

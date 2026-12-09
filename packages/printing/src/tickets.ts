@@ -21,6 +21,8 @@ export type ReceiptData = {
   /** Código de seguridad de la firma (6 caracteres) y su fecha, para la representación impresa. */
   securityCode?: string | null;
   signedAt?: string | null;
+  /** NCF en papel (serie B): vencimiento de la secuencia (AAAA-MM-DD). */
+  ncfExpiry?: string | null;
 };
 
 /** Datos de un informe de turno (X o Z). */
@@ -97,7 +99,9 @@ export function receiptTicket(r: ReceiptData, opts: TicketOptions): Uint8Array {
   header(p, r.company);
   p.rule();
   p.center().bold().line(ECF_LABELS[r.sale.type as EcfType].toUpperCase()).bold(false);
-  p.line(`e-NCF: ${r.sale.encf}`);
+  const paper = r.sale.encf.startsWith("B");
+  p.line(`${paper ? "NCF" : "e-NCF"}: ${r.sale.encf}`);
+  if (paper && r.ncfExpiry) p.line(`Válido hasta: ${r.ncfExpiry.split("-").reverse().join("/")}`);
   if (credit && r.sale.refundOf) p.line(`Modifica: ${r.sale.refundOf}`);
   p.line(formatDateTime(r.sale.issuedAt)).left();
   if (r.buyerName) p.paragraph(`Cliente: ${r.buyerName}${r.buyerDoc ? ` (${r.buyerDoc})` : ""}`);
@@ -128,7 +132,7 @@ export function receiptTicket(r: ReceiptData, opts: TicketOptions): Uint8Array {
     p.left();
   }
   // Venta hecha sin conexión: la DGII exige esta leyenda en la representación impresa (Instructivo de Contingencia).
-  if (r.sale.status === "PENDING") {
+  if (r.sale.status === "PENDING" && !paper) {
     p.feed(1).paragraph("e-CF emitido en modalidad de Contingencia, el cual podrá ser consultado para su validez fiscal, a partir de las setenta y dos (72) horas.");
   }
   if (!credit) p.feed(1).center().line("¡Gracias por su compra!").left();

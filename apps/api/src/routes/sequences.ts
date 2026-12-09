@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { ALL_ECF_TYPES } from "@facturacion/core";
+import { ALL_ECF_TYPES, MAX_B_SEQUENCE, NCF_SERIES } from "@facturacion/core";
 import type { Prisma } from "@facturacion/db";
 import { annulUnused, cancelStale } from "../lib/annulment";
 import { auditEntry } from "../lib/audit";
@@ -16,6 +16,8 @@ type SequenceRow = Prisma.SequenceGetPayload<object>;
 export const sequenceDto = (s: SequenceRow) => ({
   id: s.id,
   ecfType: s.ecfType,
+  /** E = e-NCF; B = NCF en papel del tipo equivalente (B01, B02…). */
+  series: s.series,
   fromNumber: Number(s.fromNumber),
   toNumber: Number(s.toNumber),
   nextNumber: Number(s.nextNumber),
@@ -33,6 +35,7 @@ const number10 = z.number().int().min(1).max(9_999_999_999);
 const createSequence = z
   .object({
     ecfType: z.enum(ALL_ECF_TYPES),
+    series: z.enum(NCF_SERIES).default("E"),
     fromNumber: number10,
     toNumber: number10,
     expiresAt: isoDate,
@@ -40,6 +43,10 @@ const createSequence = z
   })
   .refine((v) => v.fromNumber <= v.toNumber, {
     message: "El número inicial no puede ser mayor que el final",
+    path: ["toNumber"],
+  })
+  .refine((v) => v.series === "E" || v.toNumber <= Number(MAX_B_SEQUENCE), {
+    message: "Un NCF en papel tiene 8 dígitos de secuencia: el número final no puede pasar de 99,999,999",
     path: ["toNumber"],
   });
 
@@ -76,7 +83,7 @@ const annulBody = z.object({
 export const sequences = new Hono<AppEnv>()
   .get("/", async (c) => {
     const rows = await c.get("db").sequence.findMany({
-      orderBy: [{ ecfType: "asc" }, { fromNumber: "asc" }],
+      orderBy: [{ series: "asc" }, { ecfType: "asc" }, { fromNumber: "asc" }],
     });
     return c.json({ data: rows.map(sequenceDto) });
   })
@@ -124,6 +131,7 @@ export const sequences = new Hono<AppEnv>()
       // Dos rangos del mismo tipo no pueden solaparse: darían e-NCF duplicados.
       const overlap = await tx.sequence.findFirst({
         where: {
+          series: input.series,
           ecfType: input.ecfType,
           fromNumber: { lte: to },
           toNumber: { gte: from },
@@ -139,6 +147,7 @@ export const sequences = new Hono<AppEnv>()
         data: {
           organizationId: c.get("organizationId"),
           ecfType: input.ecfType,
+          series: input.series,
           fromNumber: from,
           toNumber: to,
           nextNumber: from,
@@ -149,6 +158,7 @@ export const sequences = new Hono<AppEnv>()
       await tx.auditLog.create({
         data: auditEntry(c, "sequence.create", "sequence", created.id, {
           ecfType: created.ecfType,
+          series: created.series,
           from: input.fromNumber,
           to: input.toNumber,
         }),
@@ -173,6 +183,9 @@ export const sequences = new Hono<AppEnv>()
 
         if (input.toNumber !== undefined) {
           const to = BigInt(input.toNumber);
+          if (current.series === "B" && to > MAX_B_SEQUENCE) {
+            throw new HTTPException(422, { message: "Un NCF en papel no puede pasar de 99,999,999" });
+          }
           if (to < current.nextNumber - 1n) {
             throw new HTTPException(422, {
               message: "El número final no puede ser menor que los e-NCF ya emitidos",
@@ -181,6 +194,7 @@ export const sequences = new Hono<AppEnv>()
           const overlap = await tx.sequence.findFirst({
             where: {
               id: { not: id },
+              series: current.series,
               ecfType: current.ecfType,
               fromNumber: { lte: to },
               toNumber: { gte: current.fromNumber },

@@ -139,7 +139,7 @@ export const ecfApi = new Hono<AppEnv>()
       let encf = str(idDoc.eNCF).toUpperCase();
       if (!encf) {
         if (!ALLOCATABLE.has(type)) throw new InvalidFields([`El e-NCF del tipo ${type} lo debe enviar el sistema (no hay secuencias de ese tipo en la plataforma)`]);
-        encf = await allocateEncf(tx, `E${type}` as Parameters<typeof allocateEncf>[1], null);
+        encf = await allocateEncf(tx, `E${type}` as Parameters<typeof allocateEncf>[1], null, "E");
         idDoc.eNCF = encf;
         if (WITH_EXPIRY.has(type) && !str(idDoc.FechaVencimientoSecuencia)) {
           const expiry = await sequenceExpiry(tx, encf);

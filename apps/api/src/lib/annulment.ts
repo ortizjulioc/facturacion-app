@@ -27,6 +27,7 @@ export async function annulUnused(deps: FiscalDeps, organizationId: string, user
     await tx.$queryRaw`SELECT 1 FROM "sequence" WHERE "id" = ${input.sequenceId}::uuid FOR UPDATE`;
     const seq = await tx.sequence.findFirst({ where: { id: input.sequenceId } });
     if (!seq) throw new HTTPException(404, { message: "Secuencia no encontrada" });
+    if (seq.series === "B") throw unprocessable("Los NCF en papel sin usar no se anulan por aquí: se informan en el formato 608 desde la Oficina Virtual de la DGII. Desactiva la secuencia para no usarla más");
     if (seq.offline) throw unprocessable("Es un bloque entregado a una caja sin conexión: los números sin usar vuelven a la nube al sincronizarla; no se anulan desde aquí");
     if (seq.nextNumber > seq.toNumber) throw unprocessable("A esta secuencia no le quedan números sin usar");
 

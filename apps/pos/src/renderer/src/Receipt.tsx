@@ -9,6 +9,8 @@ const METHOD: Record<string, string> = { CASH: "Efectivo", CARD: "Tarjeta", TRAN
 export function Receipt({ receipt }: { receipt: Receipt }) {
   const { sale, company } = receipt;
   const pending = sale.status === "PENDING";
+  // NCF en papel (serie B): sin firma ni leyendas de e-CF; lleva el vencimiento de la secuencia.
+  const paper = sale.encf.startsWith("B");
   const credit = sale.type === "E34";
   return (
     <article className="receipt" aria-label="Comprobante">
@@ -22,7 +24,10 @@ export function Receipt({ receipt }: { receipt: Receipt }) {
       <div className="rule" />
       <div className="center-text">
         <strong>{ECF_LABELS[sale.type as EcfType]}</strong>
-        <div>e-NCF: {sale.encf}</div>
+        <div>
+          {paper ? "NCF" : "e-NCF"}: {sale.encf}
+        </div>
+        {paper && receipt.ncfExpiry && <div>Válido hasta: {receipt.ncfExpiry.split("-").reverse().join("/")}</div>}
         {credit && sale.refundOf && <div>Modifica: {sale.refundOf}</div>}
         <div>{new Date(sale.issuedAt).toLocaleString("es-DO", { timeZone: "America/Santo_Domingo" })}</div>
       </div>
@@ -70,9 +75,11 @@ export function Receipt({ receipt }: { receipt: Receipt }) {
       {pending && (
         <>
           {/* Venta sin conexión: leyenda obligatoria de la DGII en la representación impresa (Instructivo de Contingencia). */}
-          <p className="small center-text">
-            e-CF emitido en modalidad de Contingencia, el cual podrá ser consultado para su validez fiscal, a partir de las setenta y dos (72) horas.
-          </p>
+          {!paper && (
+            <p className="small center-text">
+              e-CF emitido en modalidad de Contingencia, el cual podrá ser consultado para su validez fiscal, a partir de las setenta y dos (72) horas.
+            </p>
+          )}
           <p className="small center-text no-print">Pendiente de subir a la nube (se envía sola al haber conexión).</p>
         </>
       )}

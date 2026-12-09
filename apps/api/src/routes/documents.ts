@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { convertCents, ECF_TYPES, parseEncf, toCents } from "@facturacion/core";
+import { convertCents, ECF_TYPES, parseNcf, toCents } from "@facturacion/core";
 import type { Prisma } from "@facturacion/db";
 import { auditEntry } from "../lib/audit";
 import {
@@ -101,10 +101,10 @@ export const documents = new Hono<AppEnv>()
     if (!doc) throw notFound();
     const profile = await c.get("db").companyProfile.findFirst({ select: { rnc: true, environment: true } });
     // Vencimiento de la secuencia del e-NCF: la representación impresa del 31 y el 33 lo muestra.
-    const parsed = doc.encf ? parseEncf(doc.encf) : null;
+    const parsed = doc.encf ? parseNcf(doc.encf) : null;
     const sequence = parsed
       ? await c.get("db").sequence.findFirst({
-          where: { ecfType: parsed.type, fromNumber: { lte: parsed.sequence }, toNumber: { gte: parsed.sequence } },
+          where: { series: parsed.series, ecfType: parsed.type, fromNumber: { lte: parsed.sequence }, toNumber: { gte: parsed.sequence } },
           select: { expiresAt: true },
         })
       : null;
@@ -202,7 +202,7 @@ export const documents = new Hono<AppEnv>()
     const organizationId = c.get("organizationId");
     const env = c.get("deps").env;
     const pending = await c.get("db").document.findMany({
-      where: { status: { not: "DRAFT" }, signedAt: null, currency: "DOP" },
+      where: { status: { not: "DRAFT" }, signedAt: null, currency: "DOP", encf: { startsWith: "E" } },
       select: { id: true, encf: true },
       orderBy: { issuedAt: "asc" },
       take: 200,

@@ -1,6 +1,6 @@
 import { fromCents } from "@facturacion/core";
 import { ApiClient, ApiError, NetworkError, type CloudBlock } from "./api";
-import { applyCatalog } from "./catalog";
+import { applyCatalog, currentSeries } from "./catalog";
 import { applyCashiers } from "./cashiers";
 import { pullCertificate, type SecretBox } from "./certificate";
 import { salePayload } from "./sales";
@@ -31,28 +31,30 @@ export type SyncReport = {
   error: string | null;
 };
 
-type BlockRow = { id: string; ecf_type: string; from_number: number; to_number: number; next_number: number; expires_at: string };
+type BlockRow = { id: string; ecf_type: string; series: string; from_number: number; to_number: number; next_number: number; expires_at: string };
 
 const saveBlock = (db: Db, b: CloudBlock) =>
   run(
     db,
-    `INSERT INTO seq_block (id, ecf_type, from_number, to_number, next_number, expires_at) VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO seq_block (id, ecf_type, series, from_number, to_number, next_number, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO NOTHING`,
     b.id,
     b.ecfType,
+    b.series ?? "E",
     b.fromNumber,
     b.toNumber,
     b.nextNumber,
     b.expiresAt,
   );
 
-/** Cuántos números sin usar quedan de un tipo (bloques vencidos no cuentan). */
-export function remainingNumbers(db: Db, type: string, today: string): number {
+/** Cuántos números sin usar quedan de un tipo en la serie que usa la empresa (bloques vencidos no cuentan). */
+export function remainingNumbers(db: Db, type: string, today: string, series: "E" | "B" = currentSeries(db)): number {
   return (
     one<{ n: number | null }>(
       db,
-      "SELECT SUM(to_number - next_number + 1) AS n FROM seq_block WHERE ecf_type = ? AND expires_at >= ? AND next_number <= to_number",
+      "SELECT SUM(to_number - next_number + 1) AS n FROM seq_block WHERE ecf_type = ? AND series = ? AND expires_at >= ? AND next_number <= to_number",
       type,
+      series,
       today,
     )?.n ?? 0
   );
@@ -302,9 +304,10 @@ function shiftBody(sh: ShiftSyncRow, terminalId: string, withClose: boolean) {
 }
 
 export const blocksOverview = (db: Db, now = new Date()) =>
-  all<BlockRow>(db, "SELECT * FROM seq_block ORDER BY ecf_type, from_number").map((b) => ({
+  all<BlockRow>(db, "SELECT * FROM seq_block ORDER BY series, ecf_type, from_number").map((b) => ({
     id: b.id,
     type: b.ecf_type,
+    series: b.series,
     from: b.from_number,
     to: b.to_number,
     next: b.next_number,

@@ -454,10 +454,12 @@ export async function postPurchase(tx: TenantTx, organizationId: string, id: str
     }
     const profile = await tx.companyProfile.findFirst();
     if (!profile) throw unprocessable("Registra los datos fiscales de la empresa antes de emitir comprobantes");
-    ncf = await allocateEncf(tx, draft.kind, null);
+    ncf = await allocateEncf(tx, draft.kind, null, profile.ncfSeries);
     // El E41/E43 es un e-CF que emite la empresa: se firma al registrar y, con envío automático, entra a la cola.
-    signature = await signPurchaseData(tx, env, organizationId, { ...draft, ncf, ...supplier }, profile);
-    if (!signature && profile.environment === "PROD") {
+    // En la serie B (B11/B13, NCF en papel) no hay firma ni envío.
+    const paper = profile.ncfSeries === "B";
+    if (!paper) signature = await signPurchaseData(tx, env, organizationId, { ...draft, ncf, ...supplier }, profile);
+    if (!paper && !signature && profile.environment === "PROD") {
       throw unprocessable("En producción no se emite sin el certificado digital: súbelo en Configuración fiscal");
     }
     sendToDgii = profile.sendToDgii && signature !== null;

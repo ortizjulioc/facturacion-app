@@ -44,12 +44,12 @@ const KIND_OPTIONS: { value: Kind; label: string; hint: string }[] = [
   {
     value: "E41",
     label: "Comprobante de compras (E41)",
-    hint: "Compras a proveedores informales que no emiten comprobante: lo emites tú y el sistema le asigna el e-NCF.",
+    hint: "Compras a proveedores informales que no emiten comprobante: lo emites tú y el sistema le asigna el número (e-NCF o NCF en papel, según el tipo de facturación).",
   },
   {
     value: "E43",
     label: "Gasto menor (E43)",
-    hint: "Gastos pequeños sin comprobante (taxi, parqueo…): lo emites tú y el sistema le asigna el e-NCF.",
+    hint: "Gastos pequeños sin comprobante (taxi, parqueo…): lo emites tú y el sistema le asigna el número (e-NCF o NCF en papel, según el tipo de facturación).",
   },
 ];
 

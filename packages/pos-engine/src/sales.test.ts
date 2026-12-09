@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createSale, getSale, listSales, receiptOfSale, SaleError } from "./sales";
+import { createRefund } from "./refunds";
 import { applyCatalog, productByBarcode, searchCustomers, searchProducts } from "./catalog";
 import { one, run } from "./store";
 import { customer, makeDb, product, TERMINAL } from "./helpers.test-util";
@@ -129,5 +130,39 @@ describe("venta en la caja", () => {
     expect(again.lines).toEqual(first.lines);
     expect(getSale(db, first.sale.id)?.encf).toBe("E320000000001");
     expect(receiptOfSale(db, "nada")).toBeNull();
+  });
+});
+
+describe("NCF en papel (serie B)", () => {
+  it("numera con B02 si la empresa factura en papel, no firma y la nota de crédito toma un B04", () => {
+    const p = product();
+    const db = makeDb({ products: [p] });
+    applyCatalog(db, {
+      products: [],
+      customers: [],
+      categories: [],
+      company: { legalName: "Empresa SRL", tradeName: null, rnc: "101001577", address: "Calle 1", phone: null, environment: "TEST", ncfSeries: "B" },
+    });
+    const sell = () =>
+      createSale(db, ctx({ sign: () => { throw new Error("no debe firmar un NCF en papel"); } }), {
+        type: "E32",
+        lines: [{ productId: p.id, quantity: "2" }],
+        payments: [{ method: "CASH", amount: "236.00" }],
+      });
+    // Solo hay un bloque E: no se usa para la serie B.
+    expect(sell).toThrow(/No quedan números de NCF en papel B02/);
+
+    for (const [type, expires] of [["E32", "2027-06-30"], ["E34", "2027-06-30"]]) {
+      run(db, "INSERT INTO seq_block (id, ecf_type, series, from_number, to_number, next_number, expires_at) VALUES (?, ?, 'B', 1, 10, 1, ?)", crypto.randomUUID(), type, expires);
+    }
+    const r = sell();
+    expect(r.sale.encf).toBe("B0200000001");
+    expect(r.ncfExpiry).toBe("2027-06-30");
+    expect(r.securityCode).toBeNull();
+
+    const nota = createRefund(db, ctx(), { saleId: r.sale.id, method: "CASH" });
+    expect(nota.sale.encf).toBe("B0400000001");
+    // El bloque E sigue intacto.
+    expect(one<{ next_number: number }>(db, "SELECT next_number FROM seq_block WHERE series = 'E'")!.next_number).toBe(1);
   });
 });
