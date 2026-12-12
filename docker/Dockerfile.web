@@ -16,6 +16,8 @@ FROM base AS builder
 COPY --from=pruner /app/out/json/ .
 RUN pnpm install --frozen-lockfile
 COPY --from=pruner /app/out/full/ .
+# turbo prune no copia los archivos sueltos de la raíz: todos los paquetes extienden este tsconfig.
+COPY --from=pruner /app/tsconfig.base.json ./tsconfig.base.json
 # NEXT_PUBLIC_* se incrusta en el JS del navegador en tiempo de build.
 ARG NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL

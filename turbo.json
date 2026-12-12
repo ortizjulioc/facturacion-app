@@ -49,6 +49,12 @@
       ]
     },
     "test": {
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "DATABASE_URL_MIGRATE",
+        "DATABASE_URL_ADMIN",
+        "BETTER_AUTH_SECRET"
+      ],
       "dependsOn": [
         "^build",
         "^db:generate",

@@ -17,6 +17,8 @@ FROM base AS builder
 COPY --from=pruner /app/out/json/ .
 RUN pnpm install --frozen-lockfile
 COPY --from=pruner /app/out/full/ .
+# turbo prune no copia los archivos sueltos de la raíz: todos los paquetes extienden este tsconfig.
+COPY --from=pruner /app/tsconfig.base.json ./tsconfig.base.json
 RUN pnpm turbo run build --filter=@facturacion/api
 # Solo dependencias de producción (+ CLI de Prisma para migrar al arrancar).
 RUN pnpm --filter @facturacion/api deploy --legacy --prod /prod/api
