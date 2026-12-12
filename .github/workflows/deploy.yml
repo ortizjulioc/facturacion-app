@@ -70,12 +70,27 @@ jobs:
       - name: Redeploy api
         env:
           HOOK: ${{ secrets.DOKPLOY_WEBHOOK_API }}
-        run: if [ -n "$HOOK" ]; then curl -fsS -X POST "$HOOK"; else echo "Sin DOKPLOY_WEBHOOK_API: se omite"; fi
+        run: |
+          if [ -n "$HOOK" ]; then
+            curl -fsS -X POST "$HOOK"
+          else
+            echo "Sin DOKPLOY_WEBHOOK_API, se omite"
+          fi
       - name: Redeploy web
         env:
           HOOK: ${{ secrets.DOKPLOY_WEBHOOK_WEB }}
-        run: if [ -n "$HOOK" ]; then curl -fsS -X POST "$HOOK"; else echo "Sin DOKPLOY_WEBHOOK_WEB: se omite"; fi
+        run: |
+          if [ -n "$HOOK" ]; then
+            curl -fsS -X POST "$HOOK"
+          else
+            echo "Sin DOKPLOY_WEBHOOK_WEB, se omite"
+          fi
       - name: Redeploy whatsapp
         env:
           HOOK: ${{ secrets.DOKPLOY_WEBHOOK_WHATSAPP }}
-        run: if [ -n "$HOOK" ]; then curl -fsS -X POST "$HOOK"; else echo "Sin DOKPLOY_WEBHOOK_WHATSAPP: se omite"; fi
+        run: |
+          if [ -n "$HOOK" ]; then
+            curl -fsS -X POST "$HOOK"
+          else
+            echo "Sin DOKPLOY_WEBHOOK_WHATSAPP, se omite"
+          fi
