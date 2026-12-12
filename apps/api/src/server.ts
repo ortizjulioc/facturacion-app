@@ -20,28 +20,37 @@ const server = serve({ fetch: app.fetch, port: env.API_PORT, hostname: "0.0.0.0"
   logger.info(`API escuchando en :${info.port}`),
 );
 
-// Trabajador: cada pocos segundos envía a la DGII lo pendiente, consulta los resultados y manda los avisos de la
-// agenda (correo y WhatsApp). Una vuelta a la vez.
-let fiscalTimer: NodeJS.Timeout | undefined;
-if (env.FISCAL_WORKER === "true") {
+// Trabajador: cada pocos segundos envía a la DGII lo pendiente y consulta los resultados (FISCAL_WORKER), y manda los
+// avisos de la agenda por correo y WhatsApp (AGENDA_WORKER). Son independientes: una instancia solo con agenda apaga lo
+// fiscal y sigue avisando. Una vuelta a la vez; si una parte falla, la otra corre igual.
+let workerTimer: NodeJS.Timeout | undefined;
+const fiscal = env.FISCAL_WORKER === "true";
+const agenda = env.AGENDA_WORKER === "true";
+if (fiscal || agenda) {
+  const deps = { env, prisma, logger };
   let running = false;
-  fiscalTimer = setInterval(() => {
+  workerTimer = setInterval(() => {
     if (running) return;
     running = true;
-    processDue({ env, prisma, logger })
-      .then(() => processApprovals({ env, prisma, logger }))
-      .then(() => processDeliveries({ env, prisma, logger }))
-      .then(() => processApiEvents({ env, prisma, logger }))
-      .then(() => processAppointmentNotices({ env, prisma, logger }))
-      .catch((err) => logger.error({ err }, "trabajador fiscal"))
+    const fiscalRound = fiscal
+      ? processDue(deps)
+          .then(() => processApprovals(deps))
+          .then(() => processDeliveries(deps))
+          .then(() => processApiEvents(deps))
+          .catch((err) => logger.error({ err }, "trabajador fiscal"))
+      : Promise.resolve();
+    fiscalRound
+      .then(() => (agenda ? processAppointmentNotices(deps) : undefined))
+      .catch((err) => logger.error({ err }, "trabajador de avisos de la agenda"))
       .finally(() => (running = false));
   }, 5_000);
 }
+logger.info({ fiscal, agenda }, "trabajadores");
 
 // Apagado ordenado: Dokploy envía SIGTERM al redeployar.
 const shutdown = async (signal: string) => {
   logger.info({ signal }, "apagando");
-  clearInterval(fiscalTimer);
+  clearInterval(workerTimer);
   server.close();
   await prisma.$disconnect();
   process.exit(0);

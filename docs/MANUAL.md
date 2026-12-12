@@ -731,7 +731,7 @@ Postulación (nombre/versión del software + 3 URL, firmada con App Firma Digita
 
 ### 7.3 Variables de entorno relevantes de la API
 
-`DATABASE_URL`, `DATABASE_URL_MIGRATE`, `BETTER_AUTH_SECRET`, `API_PORT`, `API_PUBLIC_URL`, `WEB_ORIGIN` (orígenes del panel, separados por coma), `COOKIE_DOMAIN`, `CERT_ENCRYPTION_KEY` (obligatoria en producción), `FISCAL_WORKER`, `TRUST_PROXY`, `FE_RATE_LIMIT_PER_MINUTE`, `FE_RATE_LIMIT_PER_RNC_PER_MINUTE`, `FE_AUTH_RATE_LIMIT_PER_MINUTE`, `POS_RELEASES_DIR`. Plantilla en `.env.example`; definición en `apps/api/src/env.ts`.
+`DATABASE_URL`, `DATABASE_URL_MIGRATE`, `BETTER_AUTH_SECRET`, `API_PORT`, `API_PUBLIC_URL`, `WEB_ORIGIN` (orígenes del panel, separados por coma), `COOKIE_DOMAIN`, `CERT_ENCRYPTION_KEY` (obligatoria en producción), `FISCAL_WORKER`, `AGENDA_WORKER`, `TRUST_PROXY`, `FE_RATE_LIMIT_PER_MINUTE`, `FE_RATE_LIMIT_PER_RNC_PER_MINUTE`, `FE_AUTH_RATE_LIMIT_PER_MINUTE`, `POS_RELEASES_DIR`. Plantilla en `.env.example`; definición en `apps/api/src/env.ts`.
 
 ### 7.4 Documentos de referencia
 

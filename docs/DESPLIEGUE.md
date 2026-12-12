@@ -94,7 +94,8 @@ PUBLIC_SIGNUP=false
 INSTANCE_COMPANY_NAME=<Nombre de la empresa del cliente>
 # Módulos encendidos al crearla, separados por coma (vacío = todos); luego se cambian en el panel (Módulos).
 INSTANCE_MODULES=citas
-# Sin facturación electrónica en esta instancia: no corre el envío a la DGII.
+# Sin facturación electrónica en esta instancia: no corre el envío a la DGII. Los avisos de la agenda los manda otro
+# trabajador (AGENDA_WORKER, encendido por omisión): no hace falta ponerlo.
 FISCAL_WORKER=false
 SUPERADMIN_EMAIL=<tu correo>
 SUPERADMIN_PASSWORD=<mínimo 10 caracteres>
@@ -189,4 +190,5 @@ reconstruye y redespliega solo. Las migraciones se aplican solas al arrancar la 
 | Bucle de redirecciones (`ERR_TOO_MANY_REDIRECTS`) | Cloudflare en SSL Flexible y el dominio de Dokploy con HTTPS encendido. |
 | Login funciona pero el panel dice "no autenticado" | `COOKIE_DOMAIN` mal puesto (debe empezar con punto) o `WEB_ORIGIN` no coincide exactamente con la URL del navegador. |
 | `prisma migrate deploy` falla en el arranque | `DATABASE_URL_MIGRATE` con un host público en lugar del interno, o el nombre de la base no coincide con el *Database Name*. |
+| La prueba de WhatsApp llega, pero los avisos de las citas no | `AGENDA_WORKER=false`, o una versión anterior al 2026-12-12 con `FISCAL_WORKER=false` (entonces el mismo trabajador hacía las dos cosas). |
 | WhatsApp «sin configurar» en la agenda | `WHATSAPP_API_URL` no usa el App Name interno del servicio, o el secreto no es el mismo en los dos. |

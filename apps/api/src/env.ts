@@ -25,6 +25,11 @@ const schema = z.object({
   /** Trabajador que envía los e-CF a la DGII y consulta sus resultados (se apaga con "false", p. ej. en una réplica). */
   FISCAL_WORKER: z.enum(["true", "false"]).default("true"),
   /**
+   * Trabajador que envía los avisos de la agenda (confirmaciones, recordatorios y alertas por correo y WhatsApp). Va
+   * aparte del fiscal: una instancia solo con agenda apaga FISCAL_WORKER pero sigue mandando avisos. "false" en réplicas.
+   */
+  AGENDA_WORKER: z.enum(["true", "false"]).default("true"),
+  /**
    * "true" si la API está detrás de un proxy de confianza (Traefik/Dokploy): la dirección del cliente se toma de
    * X-Forwarded-For. Con "false" ese encabezado se ignora (cualquiera podría falsearlo para saltarse el límite de uso).
    */
