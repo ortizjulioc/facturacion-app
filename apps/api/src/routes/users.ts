@@ -3,7 +3,7 @@ import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { hashPassword } from "better-auth/crypto";
 import { z } from "zod";
-import { isAdminRole } from "@facturacion/core";
+import { PERMISSIONS, isAdminRole, type Permission } from "@facturacion/core";
 import { auditEntry } from "../lib/audit";
 import { zv } from "../lib/validator";
 import { requirePermission } from "../middleware/tenant";
@@ -23,16 +23,24 @@ const password = z.string().min(PASSWORD_MIN, `La contraseña debe tener al meno
 /** "admin" = administrador; un uuid = rol de trabajo; "member" = cajero básico (sin rol). */
 const access = z.union([z.literal("admin"), z.literal("member"), z.uuid()]);
 
+/** Excepciones sobre el rol: permisos que se suman y que se quitan (no se puede sumar y quitar el mismo). */
+const permissionList = z.array(z.enum(PERMISSIONS)).max(PERMISSIONS.length).transform((p) => [...new Set(p)]);
+const exceptions = z
+  .object({ granted: permissionList, revoked: permissionList })
+  .refine((e) => !e.granted.some((p) => e.revoked.includes(p)), "Un permiso no puede estar a la vez sumado y quitado");
+
 const createBody = z.object({
   name: z.string().trim().min(1).max(120),
   email: z.email().trim().toLowerCase(),
   password,
   access,
+  exceptions: exceptions.optional(),
 });
 const updateBody = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   password: password.optional(),
   access: access.optional(),
+  exceptions: exceptions.optional(),
 });
 const userParam = z.object({ userId: z.string().min(1).max(64) });
 
@@ -68,6 +76,29 @@ async function resolveAccess(c: Context<AppEnv>, value: z.infer<typeof access>) 
   const role = await c.get("db").staffRole.findUnique({ where: { id: value }, select: { id: true } });
   if (!role) throw new HTTPException(404, { message: "Ese rol no existe" });
   return { role: "member", staffRoleId: role.id };
+}
+
+/**
+ * Quien no es administrador solo puede sumar como excepción permisos que él mismo tiene (así no reparte más poder del
+ * que tiene). Quitar sí puede cualquiera con «usuarios.administrar».
+ */
+export function assertCanGrant(c: Context<AppEnv>, wanted: readonly Permission[]) {
+  if (actorIsAdmin(c)) return;
+  const own = c.get("permissions");
+  const missing = wanted.filter((p) => !own.has(p));
+  if (missing.length) {
+    throw new HTTPException(403, { message: `No puedes dar permisos que tú no tienes (${missing.join(", ")})` });
+  }
+}
+
+/** Las excepciones solo aplican a quien trabaja con un rol (o como cajero básico); a un administrador no. */
+function exceptionData(c: Context<AppEnv>, role: string, value: z.infer<typeof exceptions> | undefined) {
+  if (value === undefined) return {};
+  if (isAdminRole(role) && (value.granted.length || value.revoked.length)) {
+    throw new HTTPException(409, { message: "Un administrador ya tiene todos los permisos: no lleva excepciones" });
+  }
+  assertCanGrant(c, value.granted);
+  return { grantedPermissions: value.granted, revokedPermissions: value.revoked };
 }
 
 async function setPassword(c: Context<AppEnv>, userId: string, plain: string) {
@@ -114,6 +145,7 @@ export const users = new Hono<AppEnv>()
         isSuperAdmin: m.user.isSuperAdmin,
         role: m.role,
         staffRole: m.staffRoleId ? { id: m.staffRoleId, name: roleName.get(m.staffRoleId) ?? "—" } : null,
+        exceptions: { granted: m.grantedPermissions, revoked: m.revokedPermissions },
         hasPin: withPin.has(m.userId),
         createdAt: m.createdAt,
         self: m.userId === c.get("user").id,
@@ -125,6 +157,7 @@ export const users = new Hono<AppEnv>()
     const { prisma } = c.get("deps");
     const organizationId = c.get("organizationId");
     const grant = await resolveAccess(c, body.access);
+    const extra = exceptionData(c, grant.role, body.exceptions);
 
     const existing = await prisma.user.findUnique({
       where: { email: body.email },
@@ -141,10 +174,14 @@ export const users = new Hono<AppEnv>()
       await prisma.user.update({ where: { id: userId }, data: { name: body.name } });
     }
     await setPassword(c, userId, body.password);
-    await prisma.member.create({ data: { id: randomUUID(), organizationId, userId, ...grant } });
+    await prisma.member.create({ data: { id: randomUUID(), organizationId, userId, ...grant, ...extra } });
     await c.get("run")((tx) =>
       tx.auditLog.create({
-        data: auditEntry(c, "user.create", "user", userId, { email: body.email, access: body.access }),
+        data: auditEntry(c, "user.create", "user", userId, {
+          email: body.email,
+          access: body.access,
+          ...(body.exceptions ? { exceptions: body.exceptions } : {}),
+        }),
       }),
     );
     return c.json({ data: { userId } }, 201);
@@ -156,13 +193,20 @@ export const users = new Hono<AppEnv>()
     const { memberId, target } = await findTarget(c, userId);
     const self = userId === c.get("user").id;
     // Cambiar el nombre o la contraseña propios no es cambiar el acceso.
-    if (!self || body.access !== undefined) assertCanManage(c, target);
+    const changesAccess = body.access !== undefined || body.exceptions !== undefined;
+    if (!self || changesAccess) assertCanManage(c, target);
 
-    if (body.access !== undefined) {
+    if (changesAccess) {
       if (target.isSuperAdmin || isOwner(target.role)) {
         throw new HTTPException(409, { message: "El acceso del dueño y del súper administrador no se cambia" });
       }
-      await prisma.member.update({ where: { id: memberId }, data: await resolveAccess(c, body.access) });
+      const grant = body.access !== undefined ? await resolveAccess(c, body.access) : null;
+      // Al pasar a administrador, las excepciones se borran (no aplican).
+      const extra =
+        grant?.role === "admin" && body.exceptions === undefined
+          ? { grantedPermissions: [], revokedPermissions: [] }
+          : exceptionData(c, grant?.role ?? target.role, body.exceptions);
+      await prisma.member.update({ where: { id: memberId }, data: { ...grant, ...extra } });
     }
     if (body.name !== undefined) await prisma.user.update({ where: { id: userId }, data: { name: body.name } });
     if (body.password !== undefined) {
@@ -175,6 +219,7 @@ export const users = new Hono<AppEnv>()
         data: auditEntry(c, "user.update", "user", userId, {
           ...(body.name !== undefined ? { name: body.name } : {}),
           ...(body.access !== undefined ? { access: body.access } : {}),
+          ...(body.exceptions !== undefined ? { exceptions: body.exceptions } : {}),
           ...(body.password !== undefined ? { password: "cambiada" } : {}),
         }),
       }),

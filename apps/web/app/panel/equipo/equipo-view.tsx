@@ -1,14 +1,20 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { PERMISSIONS, PERMISSION_INFO, type Permission } from "@facturacion/core";
+import { useMemo, useState, type FormEvent } from "react";
+import {
+  PERMISSIONS,
+  PERMISSION_INFO,
+  dependentsOf,
+  memberPermissions,
+  withRequirements,
+  type Permission,
+} from "@facturacion/core";
 import { useDialogs } from "@/components/dialogs";
 import { usePanel } from "@/components/panel-context";
 import { PinForm } from "@/components/pin-form";
 import {
   Badge,
   Button,
-  Checkbox,
   EmptyState,
   ErrorNote,
   Field,
@@ -20,6 +26,7 @@ import {
 } from "@/components/ui";
 import { api, errorMessage, expectOk, unwrap } from "@/lib/api";
 import { useQuery } from "@/lib/use-query";
+import { PermissionPicker, type PermissionMark } from "./permission-picker";
 
 async function loadUsers() {
   return (await unwrap(await api.v1.users.$get())).data;
@@ -127,6 +134,7 @@ export function EquipoView() {
                     </td>
                     <td className={tableStyles.td}>
                       <Badge tone={fixed || adminTarget ? "success" : "neutral"}>{accessLabel(u)}</Badge>
+                      {!fixed && !adminTarget && <ExceptionsNote exceptions={u.exceptions} />}
                     </td>
                     {hasModule("caja") && (
                       <td className={tableStyles.td}>
@@ -162,7 +170,8 @@ export function EquipoView() {
           <div>
             <h2 className="text-lg font-medium">Roles</h2>
             <p className="text-sm text-zinc-600 dark:text-zinc-400">
-              Agrupan permisos para asignarlos a varios usuarios. El dueño y los administradores pueden todo.
+              Agrupan permisos por módulo para asignarlos a varios usuarios. A cada usuario se le pueden sumar o quitar
+              permisos sobre su rol (excepciones) desde «Editar».
             </p>
           </div>
           <Button variant="secondary" onClick={() => setRoleEditing("new")}>
@@ -180,13 +189,25 @@ export function EquipoView() {
               </tr>
             </thead>
             <tbody>
+              <tr>
+                <td className={`${tableStyles.td} font-medium`}>
+                  Administrador <Badge>Fijo</Badge>
+                </td>
+                <td className={`${tableStyles.td} text-sm text-zinc-600 dark:text-zinc-400`}>
+                  Todos los permisos de los módulos encendidos. El dueño y el súper administrador también los tienen.
+                </td>
+                <td className={tableStyles.td}>
+                  {users.data?.filter((u) => hasRole(u.role, "admin") || hasRole(u.role, "owner")).length ?? "–"}
+                </td>
+                <td className={tableStyles.td} />
+              </tr>
               {roles.data?.map((r) => (
                 <tr key={r.id}>
                   <td className={`${tableStyles.td} font-medium`}>{r.name}</td>
                   <td className={`${tableStyles.td} text-sm text-zinc-600 dark:text-zinc-400`}>
                     {r.permissions.length === 0
                       ? "Ninguno"
-                      : r.permissions.map((p) => PERMISSION_INFO[p as Permission]?.label ?? p).join(" · ")}
+                      : summarize(r.permissions)}
                   </td>
                   <td className={tableStyles.td}>{r.members}</td>
                   <td className={`${tableStyles.td} whitespace-nowrap text-right`}>
@@ -249,6 +270,45 @@ export function EquipoView() {
   );
 }
 
+/** Permisos de un rol en pocas palabras, por módulo: «Agenda: 4 · Clientes: 1» (incluye lo que traen consigo). */
+function summarize(permissions: string[]) {
+  const byGroup = new Map<string, number>();
+  for (const p of withRequirements(permissions)) {
+    const group = PERMISSION_INFO[p].group;
+    byGroup.set(group, (byGroup.get(group) ?? 0) + 1);
+  }
+  return [...byGroup].map(([group, n]) => `${group}: ${n}`).join(" · ");
+}
+
+/** «+1 −2 excepciones», con el detalle al pasar el ratón. */
+function ExceptionsNote({ exceptions }: { exceptions: { granted: string[]; revoked: string[] } }) {
+  const { granted, revoked } = exceptions;
+  const total = granted.length + revoked.length;
+  if (total === 0) return null;
+  const label = (p: string) => PERMISSION_INFO[p as Permission]?.label ?? p;
+  return (
+    <span
+      className="ml-2 text-xs text-zinc-600 dark:text-zinc-400"
+      title={[...granted.map((p) => `+ ${label(p)}`), ...revoked.map((p) => `− ${label(p)}`)].join("\n")}
+    >
+      {[granted.length > 0 && `+${granted.length}`, revoked.length > 0 && `−${revoked.length}`].filter(Boolean).join(" ")}{" "}
+      {total === 1 ? "excepción" : "excepciones"}
+    </span>
+  );
+}
+
+/** Deja las excepciones limpias: sin repetir lo que ya da el rol ni guardar lo que no tiene efecto. */
+function normalize(base: readonly string[] | null, granted: Permission[], revoked: Permission[]) {
+  const fromRole = new Set(memberPermissions(base));
+  const effective = new Set(memberPermissions(base, { granted, revoked }));
+  const keepGranted = granted.filter((p) => !fromRole.has(p) && (effective.has(p) || revoked.includes(p)));
+  const reachable = new Set(withRequirements([...memberPermissions(base), ...keepGranted]));
+  return {
+    granted: PERMISSIONS.filter((p) => keepGranted.includes(p) && !revoked.includes(p)),
+    revoked: PERMISSIONS.filter((p) => revoked.includes(p) && reachable.has(p)),
+  };
+}
+
 function UserForm({
   user,
   roles,
@@ -262,6 +322,46 @@ function UserForm({
 }) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [access, setAccess] = useState(user ? accessValue(user) : (roles[0]?.id ?? "member"));
+  const [granted, setGranted] = useState<Permission[]>((user?.exceptions.granted ?? []) as Permission[]);
+  const [revoked, setRevoked] = useState<Permission[]>((user?.exceptions.revoked ?? []) as Permission[]);
+  const [showPicker, setShowPicker] = useState(granted.length + revoked.length > 0);
+
+  const isAdminAccess = access === "admin";
+  /** Permisos del rol elegido; `null` = cajero básico (sin rol). */
+  const base = useMemo(
+    () => (access === "member" ? null : (roles.find((r) => r.id === access)?.permissions ?? [])),
+    [access, roles],
+  );
+  const effective = useMemo(() => new Set(memberPermissions(base, { granted, revoked })), [base, granted, revoked]);
+  const marks = useMemo(() => {
+    const m = new Map<Permission, PermissionMark>();
+    for (const p of granted) m.set(p, "extra");
+    for (const p of revoked) m.set(p, "quitado");
+    return m;
+  }, [granted, revoked]);
+
+  function apply(nextGranted: Permission[], nextRevoked: Permission[]) {
+    const clean = normalize(base, nextGranted, nextRevoked);
+    setGranted(clean.granted);
+    setRevoked(clean.revoked);
+  }
+
+  /** Marcar da el permiso (y deshace lo quitado de lo que necesita); desmarcar lo quita, y cae lo que dependía de él. */
+  function change(items: Permission[], on: boolean) {
+    if (on) {
+      const needs = new Set<Permission>(withRequirements(items));
+      apply(
+        [...granted, ...items],
+        revoked.filter((r) => !needs.has(r)),
+      );
+    } else {
+      apply(
+        granted.filter((g) => !items.includes(g)),
+        [...revoked, ...items],
+      );
+    }
+  }
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -269,16 +369,19 @@ function UserForm({
     const form = new FormData(e.currentTarget);
     const name = String(form.get("name") ?? "").trim();
     const password = String(form.get("password") ?? "");
-    const access = String(form.get("access") ?? "member");
+    // A un administrador no se le mandan excepciones (la API las borra al darle ese acceso).
+    const exceptions = isAdminAccess ? undefined : { granted, revoked };
     setSaving(true);
     try {
       if (user) {
+        const exceptionsChanged = JSON.stringify(user.exceptions) !== JSON.stringify({ granted, revoked });
         await expectOk(
           await api.v1.users[":userId"].$patch({
             param: { userId: user.userId },
             json: {
               ...(name !== user.name ? { name } : {}),
               ...(access !== accessValue(user) ? { access } : {}),
+              ...(exceptions && exceptionsChanged ? { exceptions } : {}),
               ...(password ? { password } : {}),
             },
           }),
@@ -286,7 +389,7 @@ function UserForm({
         onDone("Usuario actualizado");
       } else {
         const email = String(form.get("email") ?? "").trim();
-        await unwrap(await api.v1.users.$post({ json: { name, email, password, access } }));
+        await unwrap(await api.v1.users.$post({ json: { name, email, password, access, ...(exceptions ? { exceptions } : {}) } }));
         onDone("Usuario creado: ya puede entrar con su correo y contraseña");
       }
     } catch (err) {
@@ -295,6 +398,7 @@ function UserForm({
     }
   }
 
+  const count = granted.length + revoked.length;
   return (
     <form onSubmit={onSubmit} className="space-y-4">
       <Field label="Nombre">
@@ -311,8 +415,8 @@ function UserForm({
       >
         <Input name="password" type="password" minLength={10} required={!user} autoComplete="new-password" />
       </Field>
-      <Field label="Acceso" hint="Administrador puede todo; un rol solo lo que ese rol permite.">
-        <Select name="access" defaultValue={user ? accessValue(user) : (roles[0]?.id ?? "member")}>
+      <Field label="Rol" hint="Administrador puede todo; con un rol, lo que ese rol permite más sus excepciones.">
+        <Select name="access" value={access} onChange={(e) => setAccess(e.target.value)}>
           {roles.map((r) => (
             <option key={r.id} value={r.id}>
               {r.name}
@@ -322,6 +426,40 @@ function UserForm({
           {canGrantAdmin && <option value="admin">Administrador</option>}
         </Select>
       </Field>
+
+      {!isAdminAccess && (
+        <section className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-medium">Excepciones</h3>
+              <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                {count === 0
+                  ? "Trabaja exactamente con los permisos de su rol."
+                  : `${granted.length} extra y ${revoked.length} quitado(s) sobre su rol.`}
+              </p>
+            </div>
+            <div className="flex gap-1">
+              {count > 0 && (
+                <Button type="button" variant="ghost" onClick={() => apply([], [])}>
+                  Quitar excepciones
+                </Button>
+              )}
+              <Button type="button" variant="secondary" onClick={() => setShowPicker((v) => !v)} aria-expanded={showPicker}>
+                {showPicker ? "Ocultar permisos" : "Ajustar permisos"}
+              </Button>
+            </div>
+          </div>
+          {showPicker && (
+            <>
+              <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                Marcado = lo puede hacer. Marca lo que quieras darle además de su rol o desmarca lo que no debe hacer.
+              </p>
+              <PermissionPicker checked={effective} onToggle={(p, on) => change([p], on)} onToggleGroup={change} marks={marks} />
+            </>
+          )}
+        </section>
+      )}
+
       <ErrorNote message={error} />
       <div className="flex justify-end">
         <Button disabled={saving}>{saving ? "Guardando…" : user ? "Guardar cambios" : "Crear usuario"}</Button>
@@ -331,22 +469,23 @@ function UserForm({
 }
 
 function RoleForm({ role, onDone }: { role: Role | null; onDone: (message: string) => void }) {
-  const { hasModule } = usePanel();
-  const [selected, setSelected] = useState<Set<string>>(new Set(role?.permissions ?? []));
+  // Lo marcado ya incluye lo que cada permiso trae consigo.
+  const [selected, setSelected] = useState<Set<Permission>>(() => new Set(withRequirements(role?.permissions ?? [])));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  // Solo se ofrecen los permisos de módulos encendidos (los de módulos apagados se conservan si el rol ya los tenía).
-  const visible = PERMISSIONS.filter((p) => {
-    const needs = PERMISSION_INFO[p].module;
-    return !needs || hasModule(needs);
-  });
-  const groups = [...new Set(visible.map((p) => PERMISSION_INFO[p].group))];
 
-  function toggle(p: Permission, on: boolean) {
+  /** Agregar suma lo que cada permiso trae consigo; quitar quita también lo que lo necesitaba. */
+  function change(items: Permission[], on: boolean) {
     setSelected((prev) => {
       const next = new Set(prev);
-      if (on) next.add(p);
-      else next.delete(p);
+      if (on) {
+        for (const p of withRequirements(items)) next.add(p);
+      } else {
+        for (const p of items) {
+          next.delete(p);
+          for (const d of dependentsOf(p)) next.delete(d);
+        }
+      }
       return next;
     });
   }
@@ -356,6 +495,7 @@ function RoleForm({ role, onDone }: { role: Role | null; onDone: (message: strin
     setError(null);
     setSaving(true);
     const name = String(new FormData(e.currentTarget).get("name") ?? "").trim();
+    // Los permisos de módulos apagados que el rol ya tenía se conservan (no se muestran, pero siguen marcados).
     const permissions = PERMISSIONS.filter((p) => selected.has(p));
     try {
       if (role) {
@@ -374,27 +514,11 @@ function RoleForm({ role, onDone }: { role: Role | null; onDone: (message: strin
   return (
     <form onSubmit={onSubmit} className="space-y-4">
       <Field label="Nombre del rol">
-        <Input name="name" defaultValue={role?.name} required maxLength={60} placeholder="Ej.: Cajero, Supervisor" autoFocus />
+        <Input name="name" defaultValue={role?.name} required maxLength={60} placeholder="Ej.: Cajero, Administrador de agenda" autoFocus />
       </Field>
-      <div className="max-h-[50vh] space-y-4 overflow-y-auto pr-1">
-        {groups.map((group) => (
-          <fieldset key={group} className="space-y-2">
-            <legend className="text-xs font-medium uppercase tracking-wide text-zinc-500">{group}</legend>
-            {visible
-              .filter((p) => PERMISSION_INFO[p].group === group)
-              .map((p) => (
-                <Checkbox
-                  key={p}
-                  label={PERMISSION_INFO[p].label}
-                  checked={selected.has(p)}
-                  onChange={(e) => toggle(p, e.target.checked)}
-                />
-              ))}
-          </fieldset>
-        ))}
-      </div>
+      <PermissionPicker checked={selected} onToggle={(p, on) => change([p], on)} onToggleGroup={change} />
       <p className="text-xs text-zinc-500">
-        Cualquier usuario puede ver facturas, productos y clientes, y abrir y cerrar sus propios turnos.
+        Cada módulo tiene un permiso para verlo y otros para trabajar en él; al marcar uno se marca solo lo que necesita.
       </p>
       <ErrorNote message={error} />
       <div className="flex justify-end">

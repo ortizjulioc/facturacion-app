@@ -4,11 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button, ErrorNote, buttonStyles } from "@/components/ui";
-import { PUBLIC_SIGNUP } from "@/lib/signup";
 import { authClient } from "@/lib/api";
 import { AuthLayout } from "@/components/auth-layout";
 
-export function InvitationView({ id }: { id: string }) {
+export function InvitationView({ id, publicSignup }: { id: string; publicSignup: boolean }) {
   const router = useRouter();
   const { data: session, isPending } = authClient.useSession();
   const [busy, setBusy] = useState(false);
@@ -76,7 +75,7 @@ export function InvitationView({ id }: { id: string }) {
             >
               Iniciar sesión
             </Link>
-            {PUBLIC_SIGNUP && (
+            {publicSignup && (
               <Link
                 href={`/registro?next=${encodeURIComponent(next)}`}
                 className={buttonStyles("secondary")}

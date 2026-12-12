@@ -4,11 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Button, ErrorNote, Field, Input } from "@/components/ui";
-import { PUBLIC_SIGNUP } from "@/lib/signup";
 import { authClient } from "@/lib/api";
 import { AuthLayout } from "@/components/auth-layout";
 
-export function LoginForm({ next }: { next?: string }) {
+export function LoginForm({ next, publicSignup }: { next?: string; publicSignup: boolean }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -65,7 +64,7 @@ export function LoginForm({ next }: { next?: string }) {
         <ErrorNote message={error} />
         <Button disabled={loading} className="mt-1 min-h-10">{loading ? "Entrando…" : "Entrar"}</Button>
       </form>
-      {PUBLIC_SIGNUP ? (
+      {publicSignup ? (
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
           ¿No tienes cuenta?{" "}
           <Link href={registerHref} className="font-medium text-primary underline-offset-4 hover:underline">

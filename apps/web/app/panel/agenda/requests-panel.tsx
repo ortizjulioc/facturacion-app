@@ -5,6 +5,7 @@ import { Check, Globe, X } from "lucide-react";
 import { formatPhone } from "@facturacion/core";
 import { Button, ErrorNote } from "@/components/ui";
 import { useDialogs } from "@/components/dialogs";
+import { usePanel } from "@/components/panel-context";
 import { dayOf, longDay, timeLabel } from "@/lib/agenda";
 import { errorMessage } from "@/lib/api";
 import type { Appointment } from "./data";
@@ -22,6 +23,7 @@ export function RequestsPanel({
   onOpen: (id: string) => void;
 }) {
   const { toast } = useDialogs();
+  const canApprove = usePanel().can("citas.aprobar");
   const { approve, decline } = useRequestActions();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +74,7 @@ export function RequestsPanel({
                 </span>
               </span>
             </button>
+            {canApprove ? (
             <div className="flex gap-2">
               <Button disabled={busyId !== null} onClick={() => act(a.id, approve, "Solicitud aprobada: se le avisó al cliente")}>
                 <Check className="size-4" aria-hidden />
@@ -86,6 +89,9 @@ export function RequestsPanel({
                 Rechazar
               </Button>
             </div>
+            ) : (
+              <span className="text-xs text-zinc-600 dark:text-zinc-400">Espera que alguien con permiso la apruebe</span>
+            )}
           </li>
         ))}
       </ul>

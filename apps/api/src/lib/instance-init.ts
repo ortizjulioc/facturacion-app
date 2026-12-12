@@ -49,16 +49,28 @@ export function readInstanceInput(source: NodeJS.ProcessEnv): InstanceInput {
   return parsed.data;
 }
 
-/** Roles de ejemplo con los que arranca la empresa (el dueño los edita o borra). */
+/**
+ * Roles de ejemplo con los que arranca la empresa (el dueño los edita o borra). Los permisos que cada uno trae consigo
+ * (p. ej. «ver facturas» al emitir) se suman solos al calcular el acceso.
+ */
 export const STARTER_ROLES: { name: string; permissions: Permission[] }[] = [
-  { name: "Cajero", permissions: ["facturas.emitir", "clientes.editar"] },
+  { name: "Cajero", permissions: ["facturas.emitir", "clientes.editar", "caja.usar"] },
   { name: "Mesero", permissions: ["restaurante.usar"] },
   {
     name: "Supervisor",
-    permissions: ["facturas.emitir", "facturas.dgii", "clientes.editar", "reportes.ver", "inventario.ajustar", "turnos.supervisar"],
+    permissions: [
+      "facturas.emitir",
+      "facturas.dgii",
+      "clientes.editar",
+      "reportes.ver",
+      "inventario.ajustar",
+      "caja.usar",
+      "turnos.supervisar",
+    ],
   },
   { name: "Contador", permissions: ["reportes.ver", "compras.gestionar"] },
-  { name: "Recepción", permissions: ["citas.usar", "clientes.editar"] },
+  { name: "Recepción", permissions: ["citas.usar", "citas.aprobar", "clientes.editar"] },
+  { name: "Administrador de agenda", permissions: ["citas.ver", "citas.usar", "citas.aprobar", "citas.administrar"] },
 ];
 
 const slugOf = (name: string) =>

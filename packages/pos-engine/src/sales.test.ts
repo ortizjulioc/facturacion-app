@@ -152,7 +152,7 @@ describe("NCF en papel (serie B)", () => {
     // Solo hay un bloque E: no se usa para la serie B.
     expect(sell).toThrow(/No quedan números de NCF en papel B02/);
 
-    for (const [type, expires] of [["E32", "2027-06-30"], ["E34", "2027-06-30"]]) {
+    for (const [type, expires] of [["E32", "2027-06-30"], ["E34", "2027-06-30"]] as const) {
       run(db, "INSERT INTO seq_block (id, ecf_type, series, from_number, to_number, next_number, expires_at) VALUES (?, ?, 'B', 1, 10, 1, ?)", crypto.randomUUID(), type, expires);
     }
     const r = sell();

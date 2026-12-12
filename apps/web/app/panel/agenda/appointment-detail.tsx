@@ -10,6 +10,7 @@ import {
 } from "@facturacion/core";
 import { Badge, Button, ErrorNote, Modal } from "@/components/ui";
 import { useDialogs } from "@/components/dialogs";
+import { usePanel } from "@/components/panel-context";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { CHANNEL_LABEL, NOTICE_KIND_LABEL, NOTICE_STATE, STATUS_TONE, longDay, timeLabel, dayOf } from "@/lib/agenda";
 import { formatDateTime } from "@/lib/format";
@@ -36,6 +37,10 @@ export function AppointmentDetailModal({
 }) {
   const { confirm, prompt, toast } = useDialogs();
   const requestActions = useRequestActions();
+  const panel = usePanel();
+  /** Manejar la agenda (editar, cambiar estado, recordar) y aprobar solicitudes son permisos distintos. */
+  const canBook = panel.can("citas.usar");
+  const canApprove = panel.can("citas.aprobar");
   const fetcher = useCallback(() => loadAppointment(id), [id]);
   const detail = useQuery(fetcher);
   const [busy, setBusy] = useState(false);
@@ -171,7 +176,7 @@ export function AppointmentDetailModal({
             <p className="text-sm text-zinc-600 dark:text-zinc-400">Motivo de la cancelación: {a.cancelReason}</p>
           )}
 
-          {requested && (
+          {requested && canApprove && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300/70 bg-amber-50/60 p-3 dark:border-amber-900/70 dark:bg-amber-950/20">
               <p className="mr-auto text-sm">El cliente pidió esta hora desde el portal. ¿La aceptas?</p>
               <Button disabled={busy} onClick={approve}>
@@ -185,6 +190,7 @@ export function AppointmentDetailModal({
             </div>
           )}
 
+          {canBook && (
           <div className="flex flex-wrap gap-2">
             {(active || requested) && (
               <Button variant="secondary" disabled={busy} onClick={() => onEdit(a)}>
@@ -218,8 +224,9 @@ export function AppointmentDetailModal({
               </Button>
             )}
           </div>
+          )}
 
-          {active && upcoming && (
+          {canBook && active && upcoming && (
             <section className="space-y-2">
               <h3 className="text-sm font-semibold">Enviar recordatorio ahora</h3>
               <div className="flex flex-wrap gap-2">

@@ -32,7 +32,7 @@ import { auditEntry } from "../lib/audit";
 import { NoticeError } from "../lib/notify";
 import { money, optionalText, uuidParam } from "../lib/schemas";
 import { zv } from "../lib/validator";
-import { requirePermission } from "../middleware/tenant";
+import { hasPermission, requirePermission } from "../middleware/tenant";
 import type { AppEnv, TenantTx } from "../types";
 
 /**
@@ -49,7 +49,10 @@ const STATUSES = ["REQUESTED", "SCHEDULED", "CONFIRMED", "COMPLETED", "CANCELLED
 const SETTABLE_STATUSES = ["SCHEDULED", "CONFIRMED", "COMPLETED", "CANCELLED", "NO_SHOW"] as const;
 const isActive = (s: string) => ACTIVE_APPOINTMENT_STATUSES.includes(s as AppointmentStatus);
 
-const canUse = requirePermission("citas.usar", "citas.administrar");
+/** Ver la agenda (lo traen consigo los demás permisos de citas). */
+const canSee = requirePermission("citas.ver");
+/** Agendar, mover, cambiar el estado de una cita y mandar recordatorios. */
+const canUse = requirePermission("citas.usar");
 const canAdmin = requirePermission("citas.administrar");
 
 const dateTime = z.iso.datetime({ offset: true, message: "Fecha y hora inválidas" });
@@ -220,7 +223,7 @@ const loadAppointment = async (tx: TenantTx, id: string) => {
 };
 
 export const appointments = new Hono<AppEnv>()
-  .use("*", canUse)
+  .use("*", canSee)
   .get("/staff", async (c) => c.json({ data: await staffOf(c) }))
   /** Solicitudes del portal que esperan aprobación (las que aún no pasaron), de la más próxima a la más lejana. */
   .get("/requests", async (c) => {
@@ -275,7 +278,7 @@ export const appointments = new Hono<AppEnv>()
     });
     return c.json({ data });
   })
-  .post("/", zv("json", createAppointment), async (c) => {
+  .post("/", canUse, zv("json", createAppointment), async (c) => {
     const input = c.req.valid("json");
     const orgId = c.get("organizationId");
     const created = await c.get("run")(async (tx) => {
@@ -299,7 +302,7 @@ export const appointments = new Hono<AppEnv>()
     });
     return c.json({ data: { ...serialize(created), publicToken: created.publicToken } }, 201);
   })
-  .patch("/:id", zv("param", uuidParam), zv("json", updateAppointment), async (c) => {
+  .patch("/:id", canUse, zv("param", uuidParam), zv("json", updateAppointment), async (c) => {
     const { id } = c.req.valid("param");
     const input = c.req.valid("json");
     const orgId = c.get("organizationId");
@@ -348,6 +351,13 @@ export const appointments = new Hono<AppEnv>()
         const current = await loadAppointment(tx, id);
         if (current.status === status) return current;
         const wasRequest = current.status === "REQUESTED";
+        // Aprobar o rechazar una solicitud de reserva es un permiso aparte; lo demás es manejar la agenda.
+        const needed = wasRequest ? "citas.aprobar" : "citas.usar";
+        if (!hasPermission(c.get("permissions"), needed)) {
+          throw new HTTPException(403, {
+            message: wasRequest ? "No puedes aprobar ni rechazar solicitudes de reserva" : "Permisos insuficientes",
+          });
+        }
         if (wasRequest && (status === "COMPLETED" || status === "NO_SHOW")) {
           throw new HTTPException(409, { message: "Primero aprueba la solicitud" });
         }
@@ -386,6 +396,7 @@ export const appointments = new Hono<AppEnv>()
   )
   .post(
     "/:id/remind",
+    canUse,
     zv("param", uuidParam),
     zv("json", z.object({ channels: z.array(z.enum(["EMAIL", "WHATSAPP"])).min(1, "Elige al menos un canal") })),
     async (c) => {
@@ -403,7 +414,7 @@ export const appointments = new Hono<AppEnv>()
       return c.json({ data: { queued: count } }, 202);
     },
   )
-  .get("/:id/link", zv("param", uuidParam), async (c) => {
+  .get("/:id/link", canUse, zv("param", uuidParam), async (c) => {
     const a = await c.get("db").appointment.findFirst({ where: { id: c.req.valid("param").id }, select: { publicToken: true } });
     if (!a) throw new HTTPException(404, { message: "Cita no encontrada" });
     return c.json({ data: { token: a.publicToken } });
@@ -480,7 +491,7 @@ const bookingInput = z.object({
 });
 
 export const agenda = new Hono<AppEnv>()
-  .use("*", canUse)
+  .use("*", canSee)
   .get("/settings", async (c) => c.json({ data: await c.get("run")((tx) => loadSettings(tx)) }))
   .put("/settings", canAdmin, zv("json", settingsInput), async (c) => {
     const input = { ...c.req.valid("json") };

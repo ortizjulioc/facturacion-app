@@ -11,6 +11,8 @@ export async function loadAccess(prisma: DbClient, organizationId: string, userI
     select: {
       role: true,
       staffRoleId: true,
+      grantedPermissions: true,
+      revokedPermissions: true,
       user: { select: { isSuperAdmin: true } },
       organization: { select: { modules: true } },
     },
@@ -28,12 +30,15 @@ export async function loadAccess(prisma: DbClient, organizationId: string, userI
   return {
     role: member.role,
     staffRole,
+    exceptions: { granted: member.grantedPermissions, revoked: member.revokedPermissions },
     isSuperAdmin,
     modules,
     permissions: effectivePermissions({
       isSuperAdmin,
       memberRole: member.role,
       rolePermissions: staffRole?.permissions ?? null,
+      granted: member.grantedPermissions,
+      revoked: member.revokedPermissions,
       modules,
     }),
   };

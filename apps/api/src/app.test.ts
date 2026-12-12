@@ -7863,7 +7863,7 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
         role: "member",
         staffRole: { id: roleId, name: "Contador" },
         isSuperAdmin: false,
-        permissions: ["reportes.ver"],
+        permissions: ["facturas.ver", "reportes.ver"],
       });
       expect((await get(`/v1/reports/sales?${range}`, acc.cookie)).status).toBe(200);
       expect((await post("/v1/documents", draftBody(boss), acc.cookie)).status).toBe(403);
@@ -7889,10 +7889,107 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
       expect((await patch(`/v1/users/${acc.userId}`, { access: "member" }, boss.cookie)).status).toBe(204);
       expect((await del(`/v1/roles/${roleId}`, boss.cookie)).status).toBe(204);
       expect((await json(await get("/v1/me", acc.cookie))).access.permissions).toEqual([
+        "facturas.ver",
         "facturas.emitir",
+        "clientes.ver",
         "clientes.editar",
+        "productos.ver",
+        "inventario.ver",
         "restaurante.usar",
+        "caja.usar",
       ]);
+    });
+
+    it("un administrador de agenda solo entra a la agenda; aprobar solicitudes es un permiso aparte", async () => {
+      const boss = await billing("px5", { seqs: [["E32", 1, 20]] });
+      const agendaRole = (
+        await json(await post("/v1/roles", { name: "Agenda", permissions: ["citas.usar", "citas.aprobar", "citas.administrar"] }, boss.cookie))
+      ).data.id;
+      const keeper = await addUser(boss, "px5a", agendaRole);
+      expect((await json(await get("/v1/me", keeper.cookie))).access.permissions).toEqual([
+        "clientes.ver",
+        "citas.ver",
+        "citas.usar",
+        "citas.aprobar",
+        "citas.administrar",
+      ]);
+      for (const path of ["/v1/documents", "/v1/products", "/v1/categories", "/v1/inventory/stock", "/v1/shifts", `/v1/reports/sales?${range}`]) {
+        expect((await get(path, keeper.cookie)).status, path).toBe(403);
+      }
+      expect((await get("/v1/customers", keeper.cookie)).status).toBe(200);
+      expect((await get("/v1/agenda/channels", keeper.cookie)).status).toBe(200);
+      expect((await post("/v1/customers", { name: "Nuevo" }, keeper.cookie)).status).toBe(403);
+
+      // Una solicitud de reserva: la aprueba quien tiene «aprobar», no quien solo maneja la agenda.
+      const startsAt = new Date(Date.now() + 3 * 86_400_000).toISOString();
+      const appt = (await json(await post("/v1/appointments", { startsAt, contactName: "Solicitud" }, keeper.cookie))).data;
+      await withTenant(prisma, boss.orgId).appointment.update({ where: { id: appt.id }, data: { status: "REQUESTED" } });
+      const front = (await json(await post("/v1/roles", { name: "Recepción", permissions: ["citas.usar"] }, boss.cookie))).data.id;
+      const desk = await addUser(boss, "px5r", front);
+      expect((await post(`/v1/appointments/${appt.id}/status`, { status: "SCHEDULED" }, desk.cookie)).status).toBe(403);
+      expect((await get("/v1/appointments/requests", desk.cookie)).status).toBe(200);
+      const approved = await post(`/v1/appointments/${appt.id}/status`, { status: "SCHEDULED" }, keeper.cookie);
+      expect(approved.status).toBe(200);
+      // Ya agendada, la recepción sí la mueve de estado.
+      expect((await post(`/v1/appointments/${appt.id}/status`, { status: "CONFIRMED" }, desk.cookie)).status).toBe(200);
+
+      // Solo ver: ni agenda ni mueve.
+      const viewer = await addUser(boss, "px5v", (await json(await post("/v1/roles", { name: "Ver", permissions: ["citas.ver"] }, boss.cookie))).data.id);
+      expect((await get(`/v1/appointments/${appt.id}`, viewer.cookie)).status).toBe(200);
+      expect((await post("/v1/appointments", { startsAt, contactName: "No" }, viewer.cookie)).status).toBe(403);
+      expect((await patch(`/v1/appointments/${appt.id}`, { notes: "x" }, viewer.cookie)).status).toBe(403);
+    });
+
+    it("excepciones por usuario: se suman o se quitan permisos sobre su rol", async () => {
+      const boss = await billing("px4", { seqs: [["E32", 1, 20]] });
+      const cashier = await addUser(boss, "px4c", "member");
+      const perms = async (cookie: string) => (await json(await get("/v1/me", cookie))).access.permissions as string[];
+      expect(await perms(cashier.cookie)).toContain("caja.usar");
+      expect((await get(`/v1/reports/sales?${range}`, cashier.cookie)).status).toBe(403);
+
+      // Al cajero básico se le suma ver reportes y se le quita el restaurante.
+      const exceptions = { granted: ["reportes.ver"], revoked: ["restaurante.usar"] };
+      expect((await patch(`/v1/users/${cashier.userId}`, { exceptions }, boss.cookie)).status).toBe(204);
+      expect(await perms(cashier.cookie)).toEqual(expect.arrayContaining(["reportes.ver", "facturas.emitir"]));
+      expect(await perms(cashier.cookie)).not.toContain("restaurante.usar");
+      expect((await get(`/v1/reports/sales?${range}`, cashier.cookie)).status).toBe(200);
+      expect((await get("/v1/restaurant/tables", cashier.cookie)).status).toBe(403);
+      const listed = (await json(await get("/v1/users", boss.cookie))).data.find((u: Json) => u.userId === cashier.userId);
+      expect(listed.exceptions).toEqual(exceptions);
+
+      // Quitar «ver productos» hace caer emitir (lo necesita) y la caja (necesita emitir).
+      await patch(`/v1/users/${cashier.userId}`, { exceptions: { granted: [], revoked: ["productos.ver"] } }, boss.cookie);
+      expect(await perms(cashier.cookie)).not.toEqual(expect.arrayContaining(["facturas.emitir"]));
+      expect(await perms(cashier.cookie)).not.toContain("caja.usar");
+      expect((await post("/v1/documents", draftBody(boss), cashier.cookie)).status).toBe(403);
+      expect((await get("/v1/documents", cashier.cookie)).status).toBe(200);
+
+      // No se puede sumar y quitar el mismo, ni un permiso inventado, ni ponerle excepciones a un administrador.
+      const both = { granted: ["reportes.ver"], revoked: ["reportes.ver"] };
+      expect((await patch(`/v1/users/${cashier.userId}`, { exceptions: both }, boss.cookie)).status).toBe(400);
+      const bogus = { granted: ["todo.poder"], revoked: [] };
+      expect((await patch(`/v1/users/${cashier.userId}`, { exceptions: bogus }, boss.cookie)).status).toBe(400);
+      const admin = await addUser(boss, "px4a", "admin");
+      const onAdmin = { exceptions: { granted: [], revoked: ["facturas.ver"] } };
+      expect((await patch(`/v1/users/${admin.userId}`, onAdmin, boss.cookie)).status).toBe(409);
+      // Al subir a administrador, sus excepciones se borran.
+      expect((await patch(`/v1/users/${cashier.userId}`, { access: "admin" }, boss.cookie)).status).toBe(204);
+      const promoted = (await json(await get("/v1/users", boss.cookie))).data.find((u: Json) => u.userId === cashier.userId);
+      expect(promoted.exceptions).toEqual({ granted: [], revoked: [] });
+
+      // Quien administra usuarios sin ser administrador no reparte permisos que él no tiene.
+      const hr = (await json(await post("/v1/roles", { name: "Personal", permissions: ["usuarios.administrar", "clientes.editar"] }, boss.cookie))).data.id;
+      const manager = await addUser(boss, "px4m", hr);
+      const clerk = await addUser(boss, "px4k", "member");
+      const tooMuch = { exceptions: { granted: ["fiscal.configurar"], revoked: [] } };
+      expect((await patch(`/v1/users/${clerk.userId}`, tooMuch, manager.cookie)).status).toBe(403);
+      const fine = { exceptions: { granted: ["clientes.editar"], revoked: ["caja.usar"] } };
+      expect((await patch(`/v1/users/${clerk.userId}`, fine, manager.cookie)).status).toBe(204);
+      expect((await post("/v1/roles", { name: "Fiscal", permissions: ["fiscal.configurar"] }, manager.cookie)).status).toBe(403);
+      // Editar un rol que ya tiene permisos ajenos sí se puede, mientras no le agregue más.
+      const cashierRole = (await json(await post("/v1/roles", { name: "Caja", permissions: ["facturas.emitir"] }, boss.cookie))).data.id;
+      expect((await put(`/v1/roles/${cashierRole}`, { name: "Caja 2", permissions: ["facturas.emitir"] }, manager.cookie)).status).toBe(204);
+      expect((await put(`/v1/roles/${cashierRole}`, { name: "Caja 2", permissions: ["facturas.emitir", "reportes.ver"] }, manager.cookie)).status).toBe(403);
     });
 
     it("al administrar usuarios nadie se sube de nivel ni toca al dueño", async () => {
@@ -8007,7 +8104,7 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
       const me = (await json(await get("/v1/me", ownerCookie))).access;
       expect(me).toMatchObject({ role: "owner", isSuperAdmin: false, modules: ["inventario", "caja"] });
       const starter = (await json(await get("/v1/roles", ownerCookie))).data.map((r: Json) => r.name);
-      expect(starter).toEqual(["Cajero", "Contador", "Mesero", "Recepción", "Supervisor"]);
+      expect(starter).toEqual(["Administrador de agenda", "Cajero", "Contador", "Mesero", "Recepción", "Supervisor"]);
       expect((await json(await get("/v1/users", ownerCookie))).data.map((u: Json) => u.email)).toEqual([input.ADMIN_EMAIL]);
       const saCookie = await login(input.SUPERADMIN_EMAIL, input.SUPERADMIN_PASSWORD, first.organization.id);
       expect((await json(await get("/v1/me", saCookie))).access.isSuperAdmin).toBe(true);

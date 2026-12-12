@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, type ReactNode } from "react";
-import { Info, Monitor, Package, Plus, Store, TriangleAlert, Users } from "lucide-react";
+import { CalendarDays, Info, Monitor, Package, Plus, Store, TriangleAlert, Users } from "lucide-react";
 import { BarChart } from "@/components/bar-chart";
 import { ErrorNote, PageHeader, buttonStyles } from "@/components/ui";
 import { usePanel } from "@/components/panel-context";
@@ -14,19 +14,23 @@ export function ResumenView() {
   const { organizationName, can, hasModule } = usePanel();
   const seesSales = can("reportes.ver");
   const seesFiscal = can("facturas.dgii");
-  const withStock = hasModule("inventario");
+  const withStock = hasModule("inventario") && can("inventario.ver");
+  // Cada dato se pide solo si la persona puede ver ese módulo (la API lo exige igual).
+  const seesProducts = can("productos.ver");
+  const seesCustomers = can("clientes.ver");
+  const seesInvoices = can("facturas.ver");
+  const seesBranches = can("sucursales.administrar");
+  const seesAgenda = hasModule("citas") && can("citas.ver");
 
   const load = useCallback(async () => {
     const today = todayLocal();
     const [products, customers, branches, terminals, drafts, lowStock, sales, fiscal] =
       await Promise.all([
-        unwrap(await api.v1.products.$get({ query: { pageSize: "1", active: "true" } })),
-        unwrap(await api.v1.customers.$get({ query: { pageSize: "1", active: "true" } })),
-        unwrap(await api.v1.branches.$get()),
-        unwrap(await api.v1.terminals.$get({ query: {} })),
-        unwrap(
-          await api.v1.documents.$get({ query: { status: "DRAFT", pageSize: "1" } }),
-        ),
+        seesProducts ? unwrap(await api.v1.products.$get({ query: { pageSize: "1", active: "true" } })) : null,
+        seesCustomers ? unwrap(await api.v1.customers.$get({ query: { pageSize: "1", active: "true" } })) : null,
+        seesBranches ? unwrap(await api.v1.branches.$get()) : null,
+        seesBranches ? unwrap(await api.v1.terminals.$get({ query: {} })) : null,
+        seesInvoices ? unwrap(await api.v1.documents.$get({ query: { status: "DRAFT", pageSize: "1" } })) : { total: 0 },
         withStock
           ? unwrap(await api.v1.inventory.stock.$get({ query: { low: "true", pageSize: "1" } }))
           : { total: 0 },
@@ -43,10 +47,10 @@ export function ResumenView() {
       ]);
     const todayRow = sales?.data.series.find((r) => r.period === today);
     return {
-      products: products.total,
-      customers: customers.total,
-      branches: branches.data.length,
-      terminals: terminals.data.length,
+      products: products?.total,
+      customers: customers?.total,
+      branches: branches?.data.length ?? null,
+      terminals: terminals?.data.length,
       drafts: drafts.total,
       lowStock: lowStock.total,
       sales: sales?.data ?? null,
@@ -54,15 +58,15 @@ export function ResumenView() {
       todayTotal: todayRow?.total ?? "0.00",
       todayCount: todayRow?.count ?? 0,
     };
-  }, [seesSales, seesFiscal, withStock]);
+  }, [seesSales, seesFiscal, withStock, seesProducts, seesCustomers, seesInvoices, seesBranches]);
   const { data, error } = useQuery(load);
 
   const cards = [
-    { label: "Productos activos", value: data?.products, href: "/panel/productos", icon: Package },
-    { label: "Clientes", value: data?.customers, href: "/panel/clientes", icon: Users },
-    { label: "Sucursales", value: data?.branches, href: "/panel/sucursales", icon: Store },
-    { label: "Cajas", value: data?.terminals, href: "/panel/sucursales", icon: Monitor },
-  ];
+    seesProducts && { label: "Productos activos", value: data?.products, href: "/panel/productos", icon: Package },
+    seesCustomers && { label: "Clientes", value: data?.customers, href: "/panel/clientes", icon: Users },
+    seesBranches && { label: "Sucursales", value: data?.branches ?? undefined, href: "/panel/sucursales", icon: Store },
+    seesBranches && { label: "Cajas", value: data?.terminals, href: "/panel/sucursales", icon: Monitor },
+  ].filter((c) => c !== false);
   const today = todayLocal();
   const todayLabel = new Date(`${today}T12:00:00`).toLocaleDateString("es-DO", {
     weekday: "long",
@@ -76,11 +80,18 @@ export function ResumenView() {
         title={organizationName || "Resumen"}
         description={`${todayLabel.charAt(0).toUpperCase()}${todayLabel.slice(1)}`}
         actions={
-          can("facturas.emitir") && (
+          can("facturas.emitir") ? (
             <Link href="/panel/facturas/nueva" className={buttonStyles("primary")}>
               <Plus aria-hidden />
               Nueva factura
             </Link>
+          ) : (
+            seesAgenda && (
+              <Link href="/panel/agenda" className={buttonStyles("primary")}>
+                <CalendarDays aria-hidden />
+                Abrir la agenda
+              </Link>
+            )
           )
         }
       />
@@ -150,8 +161,9 @@ export function ResumenView() {
 
       {data?.fiscal && <FiscalAlerts queue={data.fiscal} />}
 
+      {cards.length > 0 && (
       <section aria-label="Tu catálogo">
-        <ul className="grid grid-cols-2 overflow-hidden rounded-2xl border border-zinc-200 bg-surface shadow-card md:grid-cols-4 dark:border-zinc-800">
+        <ul className={`grid grid-cols-2 overflow-hidden rounded-2xl border border-zinc-200 bg-surface shadow-card dark:border-zinc-800 ${cards.length >= 4 ? "md:grid-cols-4" : cards.length === 3 ? "md:grid-cols-3" : ""}`}>
           {cards.map((c, i) => {
             const Icon = c.icon;
             return (
@@ -178,6 +190,7 @@ export function ResumenView() {
           })}
         </ul>
       </section>
+      )}
     </>
   );
 }

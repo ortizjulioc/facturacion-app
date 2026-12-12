@@ -57,15 +57,15 @@ const GROUPS: NavGroup[] = [
     label: "Ventas",
     items: [
       { href: "/panel", label: "Resumen", icon: LayoutDashboard },
-      { href: "/panel/facturas", label: "Facturas", icon: ReceiptText },
+      { href: "/panel/facturas", label: "Facturas", icon: ReceiptText, perms: ["facturas.ver"] },
       {
         href: "/panel/agenda",
         label: "Agenda",
         icon: CalendarDays,
         module: "citas",
-        perms: ["citas.usar", "citas.administrar"],
+        perms: ["citas.ver"],
       },
-      { href: "/panel/turnos", label: "Turnos de caja", icon: Wallet, module: "caja" },
+      { href: "/panel/turnos", label: "Turnos de caja", icon: Wallet, module: "caja", perms: ["caja.usar"] },
       {
         href: "/panel/restaurante",
         label: "Restaurante",
@@ -79,9 +79,9 @@ const GROUPS: NavGroup[] = [
   {
     label: "Catálogo",
     items: [
-      { href: "/panel/productos", label: "Productos", icon: Package },
-      { href: "/panel/inventario", label: "Inventario", icon: Boxes, module: "inventario" },
-      { href: "/panel/clientes", label: "Clientes", icon: Users },
+      { href: "/panel/productos", label: "Productos", icon: Package, perms: ["productos.ver"] },
+      { href: "/panel/inventario", label: "Inventario", icon: Boxes, module: "inventario", perms: ["inventario.ver"] },
+      { href: "/panel/clientes", label: "Clientes", icon: Users, perms: ["clientes.ver"] },
     ],
   },
   {

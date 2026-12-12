@@ -53,6 +53,7 @@ function rangeOf(view: View, anchor: string) {
 export function AgendaView({ initialOpenId = null }: { initialOpenId?: string | null }) {
   const panel = usePanel();
   const canAdmin = panel.can("citas.administrar");
+  const canBook = panel.can("citas.usar");
   // Sin elegir, en pantallas angostas (donde la semana no cabe) arranca en el día.
   const narrow = useNarrowScreen();
   const [chosenView, setView] = useState<View | null>(null);
@@ -97,6 +98,7 @@ export function AgendaView({ initialOpenId = null }: { initialOpenId?: string | 
   };
 
   const newAt = (day: string, minutes: number) =>
+    canBook &&
     setEditing({ kind: "new", startsAt: rdIso(day, hhmm(minutes)), staffUserId: staffUserId || null });
 
   return (
@@ -112,6 +114,7 @@ export function AgendaView({ initialOpenId = null }: { initialOpenId?: string | 
                 Servicios y recordatorios
               </Link>
             )}
+            {canBook && (
             <Button
               onClick={() => {
                 const now = new Date();
@@ -123,6 +126,7 @@ export function AgendaView({ initialOpenId = null }: { initialOpenId?: string | 
               <Plus className="size-4" aria-hidden />
               Nueva cita
             </Button>
+            )}
           </>
         }
       />

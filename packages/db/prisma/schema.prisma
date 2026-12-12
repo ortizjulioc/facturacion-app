@@ -139,6 +139,9 @@ model Member {
   role           String       @default("member")
   /// Rol personalizado (solo para role = "member"); sin él trabaja con los permisos del cajero.
   staffRoleId    String?      @db.Uuid
+  /// Excepciones sobre su rol (solo para role = "member"): permisos que se le suman y que se le quitan.
+  grantedPermissions String[] @default([])
+  revokedPermissions String[] @default([])
   createdAt      DateTime     @default(now())
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)

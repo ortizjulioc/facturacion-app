@@ -53,11 +53,15 @@ La portada `http://localhost:3000` muestra «Iniciar sesión», «Crear empresa�
 
 ### 1.3 Roles y qué ve cada uno
 
-| Rol (en pantalla) | Interno | Qué puede hacer |
-|---|---|---|
-| **Propietario** | `owner` | Todo. Quien crea la empresa. No se le puede cambiar el rol ni quitar desde Equipo. |
-| **Administrador** | `admin` | Todo lo de configuración: catálogo, clientes, sucursales, datos fiscales, certificado, secuencias, equipo, compras, reportes, envíos a la DGII. |
-| **Cajero** | `member` | Crea y emite comprobantes, registra y edita clientes, usa restaurante, turnos (los suyos) y la caja. No cambia configuración. |
+| Acceso | Qué puede hacer |
+|---|---|
+| **Súper administrador** | Todo, en todas las empresas de la instancia, y además enciende o apaga módulos. Es el proveedor del sistema: no aparece en la lista de usuarios de los demás y nadie más lo puede cambiar. |
+| **Propietario** (`owner`) | Todo. No se le puede cambiar el acceso ni quitar. |
+| **Administrador** (`admin`) | Todos los permisos de los módulos encendidos. |
+| **Un rol de trabajo** | Solo los permisos del rol, más o menos sus **excepciones** (ver §3.14). Vienen de fábrica Cajero, Mesero, Supervisor, Contador, Recepción y **Administrador de agenda** (solo la agenda: verla, agendar y mover citas, aprobar o rechazar solicitudes de reserva y configurar servicios, horarios y recordatorios). |
+| **Cajero básico** (sin rol) | Ver y emitir facturas, ver y editar clientes, ver productos y existencias, restaurante y caja con sus propios turnos. |
+
+Cada módulo tiene un permiso para **verlo** y otros para **trabajar** en él; sin el de ver, el módulo no aparece en el menú. Al marcar un permiso se marcan solos los que necesita (por ejemplo, «Crear y emitir facturas» incluye ver facturas, productos y clientes) y al quitar uno cae lo que dependía de él.
 
 Menú lateral del panel (en este orden). Las marcadas con ✱ **solo las ven propietario y administradores**:
 
@@ -427,10 +431,12 @@ Contiene, en orden: «Datos de la empresa» (§2.2), «Certificado digital» (§
 
 El servicio de anulación **no existe en CerteCF**. Nada de esto se ha probado aún contra la DGII.
 
-### 3.14 Equipo (`/panel/equipo`)
+### 3.14 Usuarios y roles (`/panel/equipo`)
 
-- «Miembros»: persona, rol (los administradores cambian el rol de otros con el selector), «PIN de caja» («Con PIN»/«Sin PIN», «Definir»/«Cambiar»/«Mi PIN», «Quitar»), y «Quitar» a la persona (pierde el acceso de inmediato).
-- «Invitaciones pendientes»: correo, rol, vence, «Copiar enlace», «Cancelar».
+- «Usuarios»: persona, acceso (con «+N −M excepciones» si tiene), «PIN de caja» y «Editar» / «Quitar».
+- «Editar» un usuario: nombre, contraseña, **Rol** y **Excepciones** → «Ajustar permisos» muestra, por módulo, lo que puede hacer. Marca lo que quieras darle además de su rol (queda como «Extra») o desmarca lo que no debe hacer (queda como «Quitado»). «Quitar excepciones» lo deja igual que su rol. A un administrador no se le ponen excepciones.
+- «Roles»: «Administrador» (fijo, todos los permisos) y los roles de trabajo con sus permisos por módulo y cuántos usuarios lo tienen. «Nuevo rol» / «Editar»: casillas por permiso y una por módulo para marcarlo entero. Un rol asignado no se puede borrar.
+- Quien administra usuarios sin ser administrador no puede dar permisos que él mismo no tiene.
 
 Ver §2.8.
 
