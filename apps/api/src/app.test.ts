@@ -7630,7 +7630,13 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
       ).data;
       const view = await get(`/public/citas/${a.publicToken}`);
       expect(view.status).toBe(200);
-      expect((await json(view)).data).toMatchObject({ contactName: "Rosa", status: "SCHEDULED", canChange: true, businessName: "Empresa ag5" });
+      expect((await json(view)).data).toMatchObject({
+        contactName: "Rosa",
+        status: "SCHEDULED",
+        canChange: true,
+        businessName: "Empresa ag5",
+        bookingSlug: null, // el portal de reservas está apagado
+      });
       expect((await get(`/public/citas/${"x".repeat(43)}`)).status).toBe(404);
       expect((await get("/public/citas/corto")).status).toBe(400);
 
@@ -7803,7 +7809,10 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
         const body = { serviceId: service.id, name: "Pedro", phone: "8095550101" };
 
         const res = await post(`/public/reservas/${slug}`, { ...body, startsAt: slots[0].startsAt });
-        expect((await json(res)).data.status).toBe("SCHEDULED");
+        const booked = (await json(res)).data;
+        expect(booked.status).toBe("SCHEDULED");
+        // El enlace de la cita lleva de vuelta al portal para reservar otra.
+        expect((await json(await get(`/public/citas/${booked.token}`))).data.bookingSlug).toBe(slug);
         const appt = (await json(await get(`/v1/appointments?from=${slots[0].startsAt}&to=${slots[1].startsAt}`, o.cookie))).data[0];
         expect(appt).toMatchObject({ staffUserId: null, bookedOnline: true, status: "SCHEDULED" });
         expect((await noticesOf(o.orgId, appt.id)).map((n) => n.kind)).toContain("CONFIRMATION");

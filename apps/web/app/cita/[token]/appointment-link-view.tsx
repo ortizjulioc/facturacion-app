@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useState, type ReactNode } from "react";
-import { CalendarCheck2, CalendarClock, CalendarX2, MapPin, Phone, UserRound } from "lucide-react";
+import Link from "next/link";
+import { CalendarCheck2, CalendarClock, CalendarPlus, CalendarX2, MapPin, Phone, UserRound } from "lucide-react";
 import { APPOINTMENT_STATUS_LABEL, type AppointmentStatus } from "@facturacion/core";
-import { Badge, Button, ErrorNote } from "@/components/ui";
+import { Badge, Button, ErrorNote, buttonStyles } from "@/components/ui";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { STATUS_TONE, dayOf, longDay, timeLabel } from "@/lib/agenda";
 import { API_URL, ApiError, errorMessage } from "@/lib/api";
@@ -20,6 +21,7 @@ type View = {
   endsAt: string;
   status: AppointmentStatus;
   canChange: boolean;
+  bookingSlug: string | null;
 };
 
 /** Sin sesión: la única llave es el token del enlace, así que se usa `fetch` sin cookies. */
@@ -157,6 +159,14 @@ export function AppointmentLinkView({ token }: { token: string }) {
                 <p className="text-center text-sm text-emerald-700 dark:text-emerald-400">¡Gracias! Tu asistencia está confirmada.</p>
               )}
             </div>
+            {v.bookingSlug && (
+              <footer className="border-t border-zinc-200 p-4 dark:border-zinc-800">
+                <Link href={`/reservar/${v.bookingSlug}`} className={buttonStyles(v.canChange ? "secondary" : "primary", "w-full")}>
+                  <CalendarPlus className="size-4" aria-hidden />
+                  Reservar otra cita
+                </Link>
+              </footer>
+            )}
           </article>
         )}
       </main>

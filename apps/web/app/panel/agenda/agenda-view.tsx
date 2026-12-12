@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { ChevronLeft, ChevronRight, Plus, Settings2 } from "lucide-react";
 import { APPOINTMENT_STATUS_LABEL, ACTIVE_APPOINTMENT_STATUSES, type AppointmentStatus } from "@facturacion/core";
 import { Badge, Button, buttonStyles, Checkbox, EmptyState, ErrorNote, Input, PageHeader, Select } from "@/components/ui";
+import { useDialogs } from "@/components/dialogs";
 import { usePanel } from "@/components/panel-context";
 import {
   STATUS_TONE,
@@ -24,6 +25,7 @@ import {
 } from "@/lib/agenda";
 import { cx } from "@/lib/styles";
 import { useNarrowScreen, useNowMinute } from "@/lib/use-now";
+import { useInterval } from "@/lib/use-interval";
 import { useDebounced, useQuery } from "@/lib/use-query";
 import { AppointmentDetailModal } from "./appointment-detail";
 import { AppointmentEditor, type EditorTarget } from "./appointment-editor";
@@ -41,6 +43,24 @@ const LIST_DAYS = 30;
 /** Alto de una hora en la cuadrícula. */
 const HOUR_PX = 64;
 const SLOT_MINUTES = 30;
+
+/** Cada cuánto se refrescan la agenda y las solicitudes mientras la pestaña está a la vista. */
+const REFRESH_MS = 15_000;
+
+/** Avisa con un mensaje cuando llega una solicitud nueva del portal (no en la primera carga). */
+function useNewRequestToast(items: { id: string; contactName: string }[] | undefined) {
+  const { toast } = useDialogs();
+  const seen = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!items) return;
+    if (seen.current) {
+      const fresh = items.filter((r) => !seen.current!.has(r.id));
+      if (fresh.length === 1) toast(`Nueva solicitud de cita: ${fresh[0]!.contactName}`);
+      else if (fresh.length > 1) toast(`${fresh.length} solicitudes de cita nuevas`);
+    }
+    seen.current = new Set(items.map((r) => r.id));
+  }, [items, toast]);
+}
 
 const isActive = (s: string) => ACTIVE_APPOINTMENT_STATUSES.includes(s as AppointmentStatus);
 
@@ -92,10 +112,21 @@ export function AgendaView({ initialOpenId = null }: { initialOpenId?: string | 
   const label = days === 1 ? longDay(from) : rangeLabel(from, addDays(to, -1));
   const staff = basics.data?.staff ?? [];
 
-  const reload = () => {
-    list.reload();
-    requests.reload();
-  };
+  const { reload: reloadList } = list;
+  const { reload: reloadRequests } = requests;
+  const reload = useCallback(() => {
+    reloadList();
+    reloadRequests();
+  }, [reloadList, reloadRequests]);
+
+  // En vivo: las solicitudes del portal y los cambios de otros usuarios aparecen solos, sin recargar la página.
+  useInterval(reload, REFRESH_MS);
+  useEffect(() => {
+    const onVisible = () => document.visibilityState === "visible" && reload();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [reload]);
+  useNewRequestToast(requests.data?.data);
 
   const newAt = (day: string, minutes: number) =>
     canBook &&

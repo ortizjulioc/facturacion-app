@@ -34,7 +34,7 @@ type Toast = { id: number; message: string; tone: ToastTone };
 type Dialogs = {
   /** Reemplaza a `window.confirm`: devuelve true si el usuario confirma. */
   confirm: (options: ConfirmOptions) => Promise<boolean>;
-  /** Reemplaza a `window.prompt`: devuelve el texto o null si cancela. */
+  /** Reemplaza a `window.prompt`: devuelve el texto (sin espacios a los lados; puede ser "") o null si cancela. */
   prompt: (options: PromptOptions) => Promise<string | null>;
   /** Aviso breve en la esquina inferior. */
   toast: (message: string, tone?: ToastTone) => void;
@@ -161,8 +161,8 @@ function PromptBody({
 }) {
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const value = String(new FormData(e.currentTarget).get("value") ?? "").trim();
-    onSubmit(value || null);
+    // Vacío es una respuesta válida (un motivo opcional, borrar unas notas): null es solo «Cancelar».
+    onSubmit(String(new FormData(e.currentTarget).get("value") ?? "").trim());
   }
   return (
     <form onSubmit={submit} className="space-y-4">

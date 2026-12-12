@@ -4,7 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { ACTIVE_APPOINTMENT_STATUSES, type AppointmentStatus } from "@facturacion/core";
 import { tenantTransaction } from "@facturacion/db";
-import { cancelPendingNotices } from "../lib/appointments";
+import { cancelPendingNotices, loadSettings } from "../lib/appointments";
 import { RateLimiter } from "../lib/rate-limit";
 import { zv } from "../lib/validator";
 import type { AppEnv } from "../types";
@@ -49,13 +49,14 @@ export function createPublicAppointments() {
 
   const view = (c: Context<AppEnv>, organizationId: string, id: string) =>
     tenantTransaction(c.get("deps").prisma, organizationId, async (tx) => {
-      const [a, profile, org] = await Promise.all([
+      const [a, profile, org, settings] = await Promise.all([
         tx.appointment.findFirstOrThrow({
           where: { id },
           include: { service: { select: { name: true } }, staff: { select: { name: true } }, branch: { select: { name: true, address: true } } },
         }),
         tx.companyProfile.findFirst({ select: { tradeName: true, legalName: true, address: true, phone: true } }),
-        tx.organization.findFirst({ where: { id: organizationId }, select: { name: true } }),
+        tx.organization.findFirst({ where: { id: organizationId }, select: { name: true, slug: true, modules: true } }),
+        loadSettings(tx),
       ]);
       return {
         businessName: profile?.tradeName || profile?.legalName || org?.name || "",
@@ -69,6 +70,8 @@ export function createPublicAppointments() {
         status: a.status,
         /** Se puede confirmar o cancelar (una solicitud, solo cancelar): sigue en pie y no ha empezado. */
         canChange: CHANGEABLE.includes(a.status as AppointmentStatus) && a.startsAt.getTime() > Date.now(),
+        /** Slug del portal de reservas (para «Reservar otra cita»), o null si el portal está apagado. */
+        bookingSlug: org?.modules.includes("citas") && settings.bookingEnabled ? org.slug : null,
       };
     });
 
