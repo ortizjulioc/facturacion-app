@@ -7816,6 +7816,15 @@ describe.skipIf(!hasDb)("API de punta a punta", () => {
         expect(fourth.status).toBe(409);
         expect((await json(fourth)).error).toMatch(/pendientes con este teléfono/);
         expect((await post(`/public/reservas/${slug}`, { ...body, phone: "123", startsAt: slots[6].startsAt })).status).toBe(400);
+
+        // El teléfono es opcional: sin él la reserva entra igual (y no cuenta para el límite por teléfono), sin avisos por WhatsApp.
+        for (const [i, phone] of [[6, ""], [8, null]] as const) {
+          const res = await post(`/public/reservas/${slug}`, { ...body, phone, startsAt: slots[i]!.startsAt });
+          expect(res.status).toBe(201);
+        }
+        const noPhone = await withTenant(prisma, o.orgId).appointment.findFirst({ where: { startsAt: new Date(slots[6].startsAt) } });
+        expect(noPhone).toMatchObject({ contactPhone: null, contactName: "Pedro", bookedOnline: true });
+        expect((await noticesOf(o.orgId, noPhone!.id)).every((n) => n.channel !== "WHATSAPP")).toBe(true);
       });
     });
   });

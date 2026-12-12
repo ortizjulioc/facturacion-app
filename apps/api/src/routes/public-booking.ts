@@ -70,11 +70,14 @@ const bookingBody = z.object({
   staffUserId: z.string().trim().min(1).max(100).nullish(),
   startsAt: z.iso.datetime({ offset: true, message: "Hora inválida" }),
   name: z.string().trim().min(2, "Escribe tu nombre").max(120),
+  /** Opcional: sin él no hay avisos por WhatsApp (la persona conserva el enlace de su cita). */
   phone: z
     .string()
     .trim()
     .max(30)
+    .nullish()
     .transform((v, ctx) => {
+      if (!v) return null;
       const n = normalizePhone(v);
       if (!n) {
         ctx.addIssue({ code: "custom", message: "Teléfono inválido: escribe los 10 dígitos (809…)" });
@@ -262,9 +265,12 @@ export function createPublicBooking() {
           );
           if (!slot) throw new HTTPException(409, { message: "Esa hora ya no está disponible. Elige otra." });
 
-          const open = await tx.appointment.count({
-            where: { contactPhone: input.phone, bookedOnline: true, status: { in: [...BLOCKING_APPOINTMENT_STATUSES] }, startsAt: { gt: now } },
-          });
+          // Sin teléfono no hay a quién contarle las pendientes: queda el límite de envíos por dirección.
+          const open = input.phone
+            ? await tx.appointment.count({
+                where: { contactPhone: input.phone, bookedOnline: true, status: { in: [...BLOCKING_APPOINTMENT_STATUSES] }, startsAt: { gt: now } },
+              })
+            : 0;
           if (open >= MAX_OPEN_PER_PHONE) {
             throw new HTTPException(409, {
               message: `Ya tienes ${open} citas o solicitudes pendientes con este teléfono. Si necesitas otra, comunícate con el negocio.`,
@@ -272,8 +278,11 @@ export function createPublicBooking() {
           }
 
           // Si el cliente ya está registrado (mismo teléfono), la cita queda ligada a su ficha.
-          const customers = await tx.customer.findMany({ where: { phone: { contains: input.phone.slice(-4) } }, select: { id: true, phone: true }, take: 200 });
-          const customer = customers.find((cu) => cu.phone && normalizePhone(cu.phone) === input.phone);
+          const phone = input.phone;
+          const customers = phone
+            ? await tx.customer.findMany({ where: { phone: { contains: phone.slice(-4) } }, select: { id: true, phone: true }, take: 200 })
+            : [];
+          const customer = customers.find((cu) => cu.phone && normalizePhone(cu.phone) === phone);
 
           const status = settings.bookingRequiresApproval ? "REQUESTED" : "SCHEDULED";
           const appt = await tx.appointment.create({
