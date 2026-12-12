@@ -7,7 +7,7 @@ Sistema de facturación y punto de venta **multiempresa y multigiro** (tienda, r
 ## 0. Estado actual y cómo continuar
 
 > **Última actualización:** 2026-12-12 · **Manual de uso:** [MANUAL.md](MANUAL.md) · **Repositorio:** `github.com/ortizjulioc/facturacion-app` (se trabaja en la rama `dev`; `main` va atrás)
-> **Despliegue (decisión del 2026-12-12):** se despliega ya, para que el primer cliente use la **agenda** (instancia con `INSTANCE_MODULES=citas`; la facturación electrónica se sube después). Se trabaja en `dev`; un push a `main` hace que Dokploy construya los Dockerfiles (api, web y whatsapp) en el servidor y redespliegue (Auto Deploy desde GitHub). Guía: [DESPLIEGUE.md](DESPLIEGUE.md).
+> **Despliegue (decisión del 2026-12-12):** se despliega ya, para que el primer cliente use la **agenda** (instancia con `INSTANCE_MODULES=citas`; la facturación electrónica se sube después). Se trabaja en `dev`; un push a `main` hace que Dokploy construya los Dockerfiles (api, web y whatsapp) en el servidor y redespliegue (Auto Deploy desde GitHub). Guía: [DESPLIEGUE.md](DESPLIEGUE.md). **Primera instancia en producción (2026-12-12):** Capelly, proyecto `fc-capellyBC` en Dokploy (web `capellybc.ortizjulio.com`, API `api-capelly.ortizjulio.com`, detrás del proxy de Cloudflare), con el usuario `postgres` de su propio contenedor en lugar de los roles de `setup-roles.sql` (una empresa por instancia).
 
 ### 0.1 Resumen en una mirada
 

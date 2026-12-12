@@ -13,8 +13,8 @@ configurar. La CI de GitHub (`.github/workflows/ci.yml`) solo corre lint, typech
 ## 0. Requisitos previos
 
 - Dos registros DNS tipo **A** hacia la IP pública del servidor: `app.tudominio.com` (web) y `api.tudominio.com` (API).
-  En Cloudflare, en **DNS only** (nube gris) para que Let's Encrypt emita el certificado; si después se quiere el proxy
-  (nube naranja), con SSL en «Full (strict)».
+  Con el **proxy de Cloudflare** (nube naranja), Cloudflare pone el HTTPS y en Dokploy no se usa Let's Encrypt (ver §2).
+  Sin proxy (nube gris), Dokploy emite el certificado con Let's Encrypt.
 - Puertos **80** y **443** abiertos en la *Security List* de la VCN de Oracle **y** en el firewall del sistema operativo.
 - Dokploy conectado a GitHub (*Settings → Git → GitHub*) con acceso al repositorio `facturacion-app`.
 
@@ -22,12 +22,13 @@ configurar. La CI de GitHub (`.github/workflows/ci.yml`) solo corre lint, typech
 
 1. Proyecto → *Create Service* → **Database → PostgreSQL**: Name `postgres`, Database Name `facturacion`, User
    `postgres`, una clave larga, imagen `postgres:18`. **Sin** puerto externo. *Deploy*.
-2. Anota el **Internal Host** (algo como `proyecto-postgres-xxxx`).
-3. Crea los roles de la aplicación: pestaña **Terminal** del servicio → `psql -U postgres -d facturacion` y pega el
-   contenido de `packages/db/scripts/setup-roles.sql` con las variables reemplazadas a mano (`:migrator_password` y
-   `:app_password` por `'<clave>'`, `:"dbname"` por `facturacion`). Dos claves distintas, solo letras y números.
-   Comprueba con `\du` que existen `facturacion_migrator` y `facturacion_app`.
-4. **Backups:** servicio de BD → *Backups* → destino **S3** (OCI Object Storage, ver §5), diario `0 3 * * *`, 14 días.
+2. Copia la **Internal Connection URL** que muestra Dokploy: es la que va en `DATABASE_URL` y `DATABASE_URL_MIGRATE`.
+
+   Cada instancia tiene su propio contenedor de Postgres y **una sola empresa**, así que la API puede usar directamente
+   el usuario `postgres`: el aislamiento entre clientes lo da el contenedor. Lo único que se pierde frente a los dos
+   roles de `packages/db/scripts/setup-roles.sql` (`facturacion_migrator` dueño de las tablas, `facturacion_app` sin
+   privilegios y sujeto a RLS) es una defensa extra; esos roles solo hacen falta si varias empresas comparten una base.
+3. **Backups:** servicio de BD → *Backups* → destino **S3** (OCI Object Storage, ver §5), diario `0 3 * * *`, 14 días.
    Prueba una **restauración** antes de confiar en ellos.
 
 ## 2. Cómo se crea cada aplicación
@@ -48,15 +49,20 @@ Cada aplicación cambia la ruta del Dockerfile, el contexto, el puerto y el domi
 | `api` | `docker/Dockerfile.api` | `.` (raíz) | 3001 | `api.tudominio.com` (HTTPS) |
 | `web` | `docker/Dockerfile.web` | `.` (raíz) | 3000 | `app.tudominio.com` (HTTPS) |
 
-El dominio se agrega en la pestaña **Domains** (Container Port = el de la tabla, HTTPS activado, certificado Let's
-Encrypt). Las variables, en **Environment**. Los nombres internos con los que se hablan las aplicaciones son los
-*App Name* que muestra Dokploy en cada una.
+El dominio se agrega en la pestaña **Domains**: Host, Path `/`, Internal Path `/`, Strip Path apagado y Container Port
+el de la tabla (Dokploy propone 3000: cámbialo en la API). HTTPS según Cloudflare: en modo SSL **Flexible**, HTTPS
+apagado (si no, bucle de redirecciones); en **Full**, HTTPS encendido con Certificate *None*; sin proxy, Let's Encrypt.
+
+Las variables van en **Environment**. Los nombres internos con los que se hablan las aplicaciones son los *App Name*
+de Dokploy (aparecen en la línea `Building <app-name>` del log del deploy), p. ej. `http://proyecto-api-abc123:3001`.
 
 ## 3. Aplicación `whatsapp` (avisos de la agenda)
 
 - **Volumen** (pestaña *Advanced → Mounts*): tipo *Volume*, Mount Path **`/data`**. Ahí queda la sesión; si se pierde,
   hay que volver a escanear el QR.
-- **Environment:** `WHATSAPP_API_SECRET=<openssl rand -hex 24>` (el mismo va en la API).
+- **Environment:** `WHATSAPP_API_SECRET=<clave larga>` (la misma va en la API). **Obligatoria:** sin ella el servicio
+  no arranca, para que la ruta de envío no quede abierta.
+- **Watch Paths:** `services/whatsapp/**`, para que un push que solo toca la API o la web no lo reinicie.
 - **Una sola réplica** (dos procesos con la misma sesión se desconectan entre sí).
 
 Para vincular el número: panel como dueño → **Agenda → Servicios y recordatorios** → el QR de «WhatsApp»; escanéalo
@@ -70,16 +76,16 @@ Health check: `GET /health`. **Environment:**
 ```env
 NODE_ENV=production
 API_PORT=3001
-DATABASE_URL=postgresql://facturacion_app:<CLAVE_APP>@<host-interno-postgres>:5432/facturacion
-DATABASE_URL_MIGRATE=postgresql://facturacion_migrator:<CLAVE_MIGRATOR>@<host-interno-postgres>:5432/facturacion
-BETTER_AUTH_SECRET=<salida de: openssl rand -base64 32>
+DATABASE_URL=<Internal Connection URL de la base>
+DATABASE_URL_MIGRATE=<la misma URL>
+BETTER_AUTH_SECRET=<32 bytes en base64>
 API_PUBLIC_URL=https://api.tudominio.com
 WEB_ORIGIN=https://app.tudominio.com
 COOKIE_DOMAIN=.tudominio.com
 LOG_LEVEL=info
 # Detrás de Traefik (Dokploy): la IP real del cliente viene en X-Forwarded-For (límites de uso del portal y de /fe).
 TRUST_PROXY=true
-# Llave para cifrar los certificados .p12 (obligatoria en producción): openssl rand -hex 32
+# Llave para cifrar los certificados .p12 (obligatoria en producción): 32 bytes en hex.
 CERT_ENCRYPTION_KEY=<64 caracteres hex>
 
 # Instancia por cliente: nadie se registra solo. Al arrancar se crean UNA sola vez la empresa, el súper admin
@@ -113,6 +119,16 @@ WHATSAPP_API_SECRET=<el mismo que en whatsapp>
 Opcional, para la auto-actualización de las cajas (ver [CAJA-INSTALADOR.md](CAJA-INSTALADOR.md)):
 `POS_RELEASES_DIR=/data/releases/caja`, con un volumen persistente montado en esa ruta.
 
+Las claves se pueden generar en PowerShell:
+
+```powershell
+[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLower()
+```
+
+La primera es para `BETTER_AUTH_SECRET` y la segunda para `CERT_ENCRYPTION_KEY` (con 24 bytes en hex, para
+`WHATSAPP_API_SECRET`).
+
 Al arrancar, el contenedor ejecuta `prisma migrate deploy` con `DATABASE_URL_MIGRATE`, prepara la instancia si hay
 `SUPERADMIN_EMAIL` y luego inicia la API con `DATABASE_URL` (el rol sin privilegios, sujeto a RLS).
 
@@ -125,8 +141,9 @@ NODE_ENV=production
 API_INTERNAL_URL=http://<app-name-de-la-api>:3001
 ```
 
-**Build-time Arguments** (en la misma pestaña; se incrustan en el JS del navegador al construir, así que cambiarlos
-exige redesplegar):
+**Build-time Arguments** (recuadro aparte en la misma pestaña, **no** en las variables de arriba: esas solo llegan al
+contenedor al arrancar, y esta se incrusta en el JS del navegador al construir; cambiarla exige *Rebuild*). Si falta,
+el build falla con un mensaje claro:
 
 ```env
 NEXT_PUBLIC_API_URL=https://api.tudominio.com
@@ -165,9 +182,11 @@ reconstruye y redespliega solo. Las migraciones se aplican solas al arrancar la 
 | Síntoma | Causa probable |
 |---|---|
 | El build de `api` o `web` falla con `tsconfig.base.json not found` | Docker Context Path no es la raíz del repositorio (`.`). |
-| La web carga pero no inicia sesión / llama a `localhost:3001` | Falta el Build-time Argument `NEXT_PUBLIC_API_URL` (o se agregó sin redesplegar). |
-| Let's Encrypt no emite el certificado | Puertos 80/443 cerrados, DNS aún sin propagar, o el registro de Cloudflare con proxy (nube naranja). |
+| La web carga pero no inicia sesión (pide `/api/auth/...` a su propio dominio) | `NEXT_PUBLIC_API_URL` quedó en Environment y no en Build-time Arguments, o se cambió sin *Rebuild*. |
+| `404 page not found` (texto plano) en el dominio | La aplicación no tiene ese dominio en *Domains*, o el contenedor aún está arrancando. |
+| El contenedor de WhatsApp se reinicia en bucle | Falta `WHATSAPP_API_SECRET`. |
+| Let's Encrypt no emite el certificado | Puertos 80/443 cerrados, DNS aún sin propagar, o el registro de Cloudflare con proxy (con proxy no se usa Let's Encrypt). |
+| Bucle de redirecciones (`ERR_TOO_MANY_REDIRECTS`) | Cloudflare en SSL Flexible y el dominio de Dokploy con HTTPS encendido. |
 | Login funciona pero el panel dice "no autenticado" | `COOKIE_DOMAIN` mal puesto (debe empezar con punto) o `WEB_ORIGIN` no coincide exactamente con la URL del navegador. |
-| `permission denied for table …` | Las tablas se crearon con otro rol: ejecuta de nuevo los roles de §1 **antes** de la primera migración. |
-| `prisma migrate deploy` falla en el arranque | `DATABASE_URL_MIGRATE` apunta al rol equivocado o a un host público en lugar del interno. |
+| `prisma migrate deploy` falla en el arranque | `DATABASE_URL_MIGRATE` con un host público en lugar del interno, o el nombre de la base no coincide con el *Database Name*. |
 | WhatsApp «sin configurar» en la agenda | `WHATSAPP_API_URL` no usa el App Name interno del servicio, o el secreto no es el mismo en los dos. |

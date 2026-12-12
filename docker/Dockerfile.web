@@ -20,6 +20,9 @@ COPY --from=pruner /app/out/full/ .
 COPY --from=pruner /app/tsconfig.base.json ./tsconfig.base.json
 # NEXT_PUBLIC_* se incrusta en el JS del navegador en tiempo de build.
 ARG NEXT_PUBLIC_API_URL
+# Sin ella la web llamaría a su propio dominio y no se podría iniciar sesión: mejor que el build falle.
+# En Dokploy va en «Build-time Arguments», no en las variables de entorno (esas solo llegan al arrancar).
+RUN test -n "$NEXT_PUBLIC_API_URL" || (echo "Falta el build arg NEXT_PUBLIC_API_URL (ej.: https://api.tudominio.com). En Dokploy: Environment -> Build-time Arguments." >&2 && exit 1)
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 # "true" muestra el registro público; en una instancia por cliente se deja vacío.
 ARG NEXT_PUBLIC_PUBLIC_SIGNUP
