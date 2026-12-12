@@ -1,0 +1,4 @@
+# La sesión de WhatsApp (credenciales de la cuenta) nunca entra a la imagen: vive en el volumen /data.
+.auth
+node_modules
+*.log

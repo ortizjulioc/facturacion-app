@@ -7,7 +7,7 @@ Sistema de facturación y punto de venta **multiempresa y multigiro** (tienda, r
 ## 0. Estado actual y cómo continuar
 
 > **Última actualización:** 2026-12-12 · **Manual de uso:** [MANUAL.md](MANUAL.md) · **Repositorio:** `github.com/ortizjulioc/facturacion-app` (se trabaja en la rama `dev`; `main` va atrás)
-> **Regla del proyecto:** el despliegue en Dokploy se hace **cuando el producto esté terminado y pulido**, no antes. Mientras tanto se desarrolla y prueba todo en local.
+> **Despliegue (decisión del 2026-12-12):** se despliega ya, para que el primer cliente use la **agenda** (instancia con `INSTANCE_MODULES=citas`; la facturación electrónica se sube después). Se trabaja en `dev`; un push a `main` construye las imágenes (api, web y whatsapp) y redespliega en Dokploy. Guía: [DESPLIEGUE.md](DESPLIEGUE.md).
 
 ### 0.1 Resumen en una mirada
 
@@ -230,7 +230,7 @@ Cada cambio escribe en `audit_log` **dentro de la misma transacción** (si falla
 | Backend | **Next.js** (back-office) + **API Hono** separada. |
 | Idioma | Interfaz y mensajes de la API en **español**; las respuestas del asistente en español neutro (tú, sin regionalismos). |
 | Commits | Formato `[Add] - "mensaje"`, `[Update]`, `[Fix]`, `[Delete]`; el asistente solo commitea cuando se lo pides. |
-| Despliegue | Solo cuando el producto esté terminado y pulido. |
+| Despliegue | Desde el 2026-12-12, por push a `main` (antes: solo con el producto terminado). Primero la agenda; la facturación electrónica, después. |
 | Modelo de clientes | **Una instancia por cliente** (su propia web, API y base de datos; idealmente un solo servidor Postgres con una base por cliente). El código sigue siendo multiempresa con RLS como capa extra. Cada instancia trae un **súper admin** (el proveedor) y un **dueño**, creados con `pnpm instance:init`; los demás usuarios los crean ellos. |
 | Facturar antes de la e-CF | La primera instancia factura con **NCF en papel (serie B)** hasta que la empresa se habilite como emisor electrónico; el cambio a e-CF (y de vuelta) es una opción de Configuración fiscal, sin migrar datos. Confirmar con el contador que el negocio aún puede emitir serie B (calendario de la Ley 32-23). |
 

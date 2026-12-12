@@ -24,8 +24,19 @@ jobs:
     # Runner ARM nativo: evita emular con QEMU (mucho más rápido).
     runs-on: ubuntu-24.04-arm
     strategy:
+      fail-fast: false
       matrix:
-        app: [api, web]
+        include:
+          - app: api
+            context: .
+            file: docker/Dockerfile.api
+          - app: web
+            context: .
+            file: docker/Dockerfile.web
+          # Servicio de WhatsApp de la agenda (fuera del workspace de pnpm).
+          - app: whatsapp
+            context: services/whatsapp
+            file: services/whatsapp/Dockerfile
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
@@ -36,12 +47,14 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v7
         with:
-          context: .
-          file: docker/Dockerfile.${{ matrix.app }}
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
           platforms: linux/arm64
           push: true
+          # Solo la web los usa (se incrustan en el JS del navegador); las demás los ignoran.
           build-args: |
             NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
+            NEXT_PUBLIC_PUBLIC_SIGNUP=${{ vars.NEXT_PUBLIC_PUBLIC_SIGNUP }}
           tags: |
             ${{ env.IMAGE_PREFIX }}-${{ matrix.app }}:latest
             ${{ env.IMAGE_PREFIX }}-${{ matrix.app }}:${{ github.sha }}
@@ -52,8 +65,17 @@ jobs:
     needs: images
     runs-on: ubuntu-24.04
     steps:
-      # Un webhook por aplicación de Dokploy (Settings → Deployments → Webhook URL).
+      # Un webhook por aplicación de Dokploy (Deployments → Webhook URL). Si un secreto falta (por ejemplo, antes de
+      # crear la aplicación en Dokploy), ese paso se salta: las imágenes ya quedaron en GHCR.
       - name: Redeploy api
-        run: curl -fsS -X POST "${{ secrets.DOKPLOY_WEBHOOK_API }}"
+        env:
+          HOOK: ${{ secrets.DOKPLOY_WEBHOOK_API }}
+        run: if [ -n "$HOOK" ]; then curl -fsS -X POST "$HOOK"; else echo "Sin DOKPLOY_WEBHOOK_API: se omite"; fi
       - name: Redeploy web
-        run: curl -fsS -X POST "${{ secrets.DOKPLOY_WEBHOOK_WEB }}"
+        env:
+          HOOK: ${{ secrets.DOKPLOY_WEBHOOK_WEB }}
+        run: if [ -n "$HOOK" ]; then curl -fsS -X POST "$HOOK"; else echo "Sin DOKPLOY_WEBHOOK_WEB: se omite"; fi
+      - name: Redeploy whatsapp
+        env:
+          HOOK: ${{ secrets.DOKPLOY_WEBHOOK_WHATSAPP }}
+        run: if [ -n "$HOOK" ]; then curl -fsS -X POST "$HOOK"; else echo "Sin DOKPLOY_WEBHOOK_WHATSAPP: se omite"; fi
