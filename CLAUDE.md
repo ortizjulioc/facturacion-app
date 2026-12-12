@@ -5,7 +5,7 @@
 ## Reglas del proyecto
 
 - Responder en **español neutro** (tú; sin "vos", "acá", "che").
-- **Despliegue** (desde 2026-12-12): se trabaja en `dev`; un push a `main` construye las imágenes y redespliega en Dokploy ([docs/DESPLIEGUE.md](docs/DESPLIEGUE.md)). Nunca hagas push a `main` sin que el usuario lo pida. La primera instancia en producción solo usa la agenda (`INSTANCE_MODULES=citas`); la facturación electrónica se desplegará después.
+- **Despliegue** (desde 2026-12-12): se trabaja en `dev`; un push a `main` hace que Dokploy construya y redespliegue (Auto Deploy desde GitHub) ([docs/DESPLIEGUE.md](docs/DESPLIEGUE.md)). Nunca hagas push a `main` sin que el usuario lo pida. La primera instancia en producción solo usa la agenda (`INSTANCE_MODULES=citas`); la facturación electrónica se desplegará después.
 - Commits solo cuando el usuario lo pida, con el formato `[Add] - "mensaje"`, `[Update]`, `[Fix]` o `[Delete]`.
 - Stack: TypeScript, pnpm + Turborepo, Next 16 (`apps/web`), Hono + Better Auth (`apps/api`), Prisma 7 + Postgres con RLS (`packages/db`), lógica fiscal pura en `packages/core`.
 - Dinero siempre en **centavos `bigint`**; en JSON viaja como texto decimal (`"19.99"`).

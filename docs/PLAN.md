@@ -7,7 +7,7 @@ Sistema de facturación y punto de venta **multiempresa y multigiro** (tienda, r
 ## 0. Estado actual y cómo continuar
 
 > **Última actualización:** 2026-12-12 · **Manual de uso:** [MANUAL.md](MANUAL.md) · **Repositorio:** `github.com/ortizjulioc/facturacion-app` (se trabaja en la rama `dev`; `main` va atrás)
-> **Despliegue (decisión del 2026-12-12):** se despliega ya, para que el primer cliente use la **agenda** (instancia con `INSTANCE_MODULES=citas`; la facturación electrónica se sube después). Se trabaja en `dev`; un push a `main` construye las imágenes (api, web y whatsapp) y redespliega en Dokploy. Guía: [DESPLIEGUE.md](DESPLIEGUE.md).
+> **Despliegue (decisión del 2026-12-12):** se despliega ya, para que el primer cliente use la **agenda** (instancia con `INSTANCE_MODULES=citas`; la facturación electrónica se sube después). Se trabaja en `dev`; un push a `main` hace que Dokploy construya los Dockerfiles (api, web y whatsapp) en el servidor y redespliegue (Auto Deploy desde GitHub). Guía: [DESPLIEGUE.md](DESPLIEGUE.md).
 
 ### 0.1 Resumen en una mirada
 
@@ -366,7 +366,7 @@ Estado: ✅ decidido · 🔶 se decide en la fase indicada
 | Pruebas | **Vitest** (unitarias), **Playwright** (E2E) | ✅ | Las pruebas fiscales usan los casos del set de certificación de la DGII. |
 | Errores | **Sentry** (plan gratuito) + logs con `pino` | ✅ | Errores de la caja y de los envíos a la DGII. *(Alternativa autoalojada en Dokploy: GlitchTip.)* |
 | Despliegue | **Dokploy** en Oracle Cloud (Ampere A1, **arm64**), Traefik + Let's Encrypt | ✅ | Ver §3.1. |
-| CI/CD | **GitHub Actions** → imágenes arm64 en **GHCR** → Dokploy | ✅ | Compilar fuera del servidor evita que el build de Next consuma la RAM de producción. |
+| CI/CD | **Dokploy** construye desde GitHub (Auto Deploy en `main`); GitHub Actions solo corre la CI | ✅ | Es como el usuario suele trabajar y evita registro de imágenes y webhooks. Si el build en el servidor empieza a molestar, se vuelve a GHCR (las imágenes ya se construyeron bien así el 2026-12-12). |
 
 ### 3.1 Despliegue en Oracle Cloud + Dokploy
 
@@ -462,7 +462,7 @@ facturacion/
 - [x] Monorepo (pnpm + Turborepo) con el Next movido a `apps/web`.
 - [x] Configuración compartida (TS estricto, ESLint, Prettier), Vitest y CI en GitHub Actions.
 - [x] `docker-compose.dev.yml` con Postgres 18 + MinIO *(escrito, no ejecutado: falta Docker)*.
-- [x] Dockerfiles de `web` y `api` (arm64) y workflow GitHub Actions → GHCR → webhook de Dokploy *(escritos; **sin ejecutar**)*.
+- [x] Dockerfiles de `web` y `api` (arm64) y construidos con éxito (en GitHub Actions, 2026-12-12); Dokploy los construye desde el repositorio.
 - [x] `packages/db` con Prisma: schema, migraciones, políticas RLS y extensión de cliente que fija el tenant.
 - [x] Better Auth: registro de empresa, login, organizaciones y roles.
 - [x] Script `pnpm db:bootstrap` para preparar la BD local.

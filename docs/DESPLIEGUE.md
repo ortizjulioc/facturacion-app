@@ -1,55 +1,77 @@
 # Despliegue en Oracle Cloud + Dokploy
 
-Servidor Ampere A1 (**arm64**) con Dokploy. Cuatro piezas por instancia de cliente: base de datos, `api`, `web` y `whatsapp` (los avisos de la agenda; opcional si el cliente no usa WhatsApp).
+Servidor Ampere A1 (**arm64**) con Dokploy. Cuatro piezas por instancia de cliente, en un proyecto de Dokploy: base de
+datos, `api`, `web` y `whatsapp` (los avisos de la agenda; opcional si el cliente no usa WhatsApp).
 
 ```
-GitHub (push a main)
-   └─ Actions: construye imágenes linux/arm64 ─► GHCR ─► webhook ─► Dokploy redespliega
+GitHub (push a main) ─► Dokploy (Auto Deploy) ─► construye el Dockerfile en el servidor ─► despliega
 ```
+
+Dokploy construye cada aplicación desde el repositorio con su Dockerfile; no hay registro de imágenes ni webhooks que
+configurar. La CI de GitHub (`.github/workflows/ci.yml`) solo corre lint, typecheck, pruebas y build.
 
 ## 0. Requisitos previos
 
-- Dos registros DNS tipo **A** hacia la IP pública del servidor Oracle:
-  `app.tudominio.com` (web) y `api.tudominio.com` (API).
-- Puertos **80** y **443** abiertos en la *Security List* de la VCN de Oracle **y** en el firewall del sistema operativo (`iptables`/`firewalld`; en Oracle Linux/Ubuntu vienen cerrados por defecto).
-- El repositorio en GitHub. Las imágenes se publican en `ghcr.io/<tu-usuario>/facturacion-api` y `…-web`.
+- Dos registros DNS tipo **A** hacia la IP pública del servidor: `app.tudominio.com` (web) y `api.tudominio.com` (API).
+  En Cloudflare, en **DNS only** (nube gris) para que Let's Encrypt emita el certificado; si después se quiere el proxy
+  (nube naranja), con SSL en «Full (strict)».
+- Puertos **80** y **443** abiertos en la *Security List* de la VCN de Oracle **y** en el firewall del sistema operativo.
+- Dokploy conectado a GitHub (*Settings → Git → GitHub*) con acceso al repositorio `facturacion-app`.
 
 ## 1. Base de datos
 
-1. Dokploy → proyecto **facturacion** → *Create Service* → **Database → PostgreSQL 18**. Nombre: `postgres`. **No** expongas el puerto al exterior.
-2. Anota el *Internal Host* (algo como `facturacion-postgres-xxxx`), el usuario y la clave administrativa que muestra Dokploy.
-3. Crea los roles y la base. Desde la terminal del contenedor de Postgres (Dokploy → servicio → *Terminal*) o con `docker exec`:
+1. Proyecto → *Create Service* → **Database → PostgreSQL**: Name `postgres`, Database Name `facturacion`, User
+   `postgres`, una clave larga, imagen `postgres:18`. **Sin** puerto externo. *Deploy*.
+2. Anota el **Internal Host** (algo como `proyecto-postgres-xxxx`).
+3. Crea los roles de la aplicación: pestaña **Terminal** del servicio → `psql -U postgres -d facturacion` y pega el
+   contenido de `packages/db/scripts/setup-roles.sql` con las variables reemplazadas a mano (`:migrator_password` y
+   `:app_password` por `'<clave>'`, `:"dbname"` por `facturacion`). Dos claves distintas, solo letras y números.
+   Comprueba con `\du` que existen `facturacion_migrator` y `facturacion_app`.
+4. **Backups:** servicio de BD → *Backups* → destino **S3** (OCI Object Storage, ver §5), diario `0 3 * * *`, 14 días.
+   Prueba una **restauración** antes de confiar en ellos.
 
-   ```bash
-   createdb -U <admin> facturacion
-   psql -U <admin> -d facturacion -v ON_ERROR_STOP=1 -v dbname=facturacion \
-     -v migrator_password="'<CLAVE_MIGRATOR_LARGA>'" \
-     -v app_password="'<CLAVE_APP_LARGA>'" \
-     -f setup-roles.sql      # contenido de packages/db/scripts/setup-roles.sql
-   ```
+## 2. Cómo se crea cada aplicación
 
-   Genera las claves con `openssl rand -hex 24`. Guárdalas en un gestor de contraseñas.
-4. **Backups:** Dokploy → servicio de BD → *Backups* → destino **S3** (OCI Object Storage, ver §5) → programación diaria `0 3 * * *`, retención 14 días. Prueba una **restauración** antes de confiar en ellos.
-
-## 2. Aplicación `api`
-
-Dokploy → *Create Service* → **Application** → proveedor **Docker** (imagen):
+*Create Service* → **Application** → pestaña *General*:
 
 | Campo | Valor |
 |---|---|
-| Docker Image | `ghcr.io/<usuario>/facturacion-api:latest` |
-| Registry | GHCR: usuario de GitHub + *Personal Access Token* con `read:packages` |
-| Puerto del contenedor | `3001` |
-| Dominio | `api.tudominio.com`, HTTPS con Let's Encrypt |
-| Health check | `GET /health` |
+| Provider | **GitHub** → repositorio `facturacion-app`, rama `main` |
+| Build Type | **Dockerfile** |
+| Auto Deploy | **activado** (cada push a `main` redespliega) |
 
-Variables de entorno:
+Cada aplicación cambia la ruta del Dockerfile, el contexto, el puerto y el dominio:
+
+| Aplicación | Docker File | Docker Context Path | Puerto | Dominio |
+|---|---|---|---|---|
+| `whatsapp` | `services/whatsapp/Dockerfile` | `services/whatsapp` | 3010 | ninguno |
+| `api` | `docker/Dockerfile.api` | `.` (raíz) | 3001 | `api.tudominio.com` (HTTPS) |
+| `web` | `docker/Dockerfile.web` | `.` (raíz) | 3000 | `app.tudominio.com` (HTTPS) |
+
+El dominio se agrega en la pestaña **Domains** (Container Port = el de la tabla, HTTPS activado, certificado Let's
+Encrypt). Las variables, en **Environment**. Los nombres internos con los que se hablan las aplicaciones son los
+*App Name* que muestra Dokploy en cada una.
+
+## 3. Aplicación `whatsapp` (avisos de la agenda)
+
+- **Volumen** (pestaña *Advanced → Mounts*): tipo *Volume*, Mount Path **`/data`**. Ahí queda la sesión; si se pierde,
+  hay que volver a escanear el QR.
+- **Environment:** `WHATSAPP_API_SECRET=<openssl rand -hex 24>` (el mismo va en la API).
+- **Una sola réplica** (dos procesos con la misma sesión se desconectan entre sí).
+
+Para vincular el número: panel como dueño → **Agenda → Servicios y recordatorios** → el QR de «WhatsApp»; escanéalo
+desde el teléfono del negocio (WhatsApp → Dispositivos vinculados). Usa el número del cliente. La sesión de la PC de
+desarrollo (`services/whatsapp/.auth`) **no** se copia al servidor.
+
+## 4. Aplicación `api`
+
+Health check: `GET /health`. **Environment:**
 
 ```env
 NODE_ENV=production
 API_PORT=3001
-DATABASE_URL=postgresql://facturacion_app:<CLAVE_APP_LARGA>@<host-interno-postgres>:5432/facturacion
-DATABASE_URL_MIGRATE=postgresql://facturacion_migrator:<CLAVE_MIGRATOR_LARGA>@<host-interno-postgres>:5432/facturacion
+DATABASE_URL=postgresql://facturacion_app:<CLAVE_APP>@<host-interno-postgres>:5432/facturacion
+DATABASE_URL_MIGRATE=postgresql://facturacion_migrator:<CLAVE_MIGRATOR>@<host-interno-postgres>:5432/facturacion
 BETTER_AUTH_SECRET=<salida de: openssl rand -base64 32>
 API_PUBLIC_URL=https://api.tudominio.com
 WEB_ORIGIN=https://app.tudominio.com
@@ -64,8 +86,10 @@ CERT_ENCRYPTION_KEY=<64 caracteres hex>
 # (tú, el proveedor) y el dueño; si ya existen no se tocan. Luego las cuentas se crean en «Usuarios y roles».
 PUBLIC_SIGNUP=false
 INSTANCE_COMPANY_NAME=<Nombre de la empresa del cliente>
-INSTANCE_MODULES=citas          # módulos encendidos al crearla, separados por coma (vacío = todos); luego se cambian en el panel
-FISCAL_WORKER=false             # sin facturación electrónica en esta instancia: no corre el envío a la DGII
+# Módulos encendidos al crearla, separados por coma (vacío = todos); luego se cambian en el panel (Módulos).
+INSTANCE_MODULES=citas
+# Sin facturación electrónica en esta instancia: no corre el envío a la DGII.
+FISCAL_WORKER=false
 SUPERADMIN_EMAIL=<tu correo>
 SUPERADMIN_PASSWORD=<mínimo 10 caracteres>
 SUPERADMIN_NAME=Soporte
@@ -81,77 +105,69 @@ SMTP_PORT=587
 SMTP_USER=<cuenta>
 SMTP_PASS=<contraseña de aplicación>
 SMTP_FROM=<remitente>
-# WhatsApp (§3.1): dirección INTERNA del servicio y el secreto compartido (openssl rand -hex 24).
-WHATSAPP_API_URL=http://<nombre-del-servicio-whatsapp>:3010
-WHATSAPP_API_SECRET=<el mismo que en el servicio whatsapp>
+# WhatsApp: dirección INTERNA del servicio (su App Name) y el secreto compartido.
+WHATSAPP_API_URL=http://<app-name-de-whatsapp>:3010
+WHATSAPP_API_SECRET=<el mismo que en whatsapp>
 ```
 
-Opcional, para la auto-actualización de las cajas (ver [CAJA-INSTALADOR.md](CAJA-INSTALADOR.md)): `POS_RELEASES_DIR=/data/releases/caja`, con un volumen persistente montado en esa ruta donde se copian el instalador, su `.blockmap` y `latest.yml`.
+Opcional, para la auto-actualización de las cajas (ver [CAJA-INSTALADOR.md](CAJA-INSTALADOR.md)):
+`POS_RELEASES_DIR=/data/releases/caja`, con un volumen persistente montado en esa ruta.
 
-Al arrancar, el contenedor ejecuta `prisma migrate deploy` con `DATABASE_URL_MIGRATE` y luego inicia la API con `DATABASE_URL` (el rol sin privilegios, sujeto a RLS).
+Al arrancar, el contenedor ejecuta `prisma migrate deploy` con `DATABASE_URL_MIGRATE`, prepara la instancia si hay
+`SUPERADMIN_EMAIL` y luego inicia la API con `DATABASE_URL` (el rol sin privilegios, sujeto a RLS).
 
-## 3. Aplicación `web`
+## 5. Aplicación `web`
 
-Misma mecánica con la imagen `ghcr.io/<usuario>/facturacion-web:latest`, puerto `3000`, dominio `app.tudominio.com`.
+**Environment:**
 
 ```env
 NODE_ENV=production
-API_INTERNAL_URL=http://<nombre-del-servicio-api>:3001
+API_INTERNAL_URL=http://<app-name-de-la-api>:3001
 ```
 
-`NEXT_PUBLIC_API_URL` **no** va aquí: se incrusta al construir la imagen. Defínela en GitHub → *Settings → Secrets and variables → Actions → Variables* como `NEXT_PUBLIC_API_URL = https://api.tudominio.com`. `NEXT_PUBLIC_PUBLIC_SIGNUP` se deja **sin definir** (sin registro público).
+**Build-time Arguments** (en la misma pestaña; se incrustan en el JS del navegador al construir, así que cambiarlos
+exige redesplegar):
 
-### 3.1 Aplicación `whatsapp` (avisos de la agenda)
+```env
+NEXT_PUBLIC_API_URL=https://api.tudominio.com
+```
 
-Imagen `ghcr.io/<usuario>/facturacion-whatsapp:latest`, puerto `3010`, **sin dominio** (solo la API le habla, por la red interna de Dokploy).
+`NEXT_PUBLIC_PUBLIC_SIGNUP` se deja sin definir (sin registro público).
 
-| Campo | Valor |
-|---|---|
-| Volumen | uno persistente montado en **`/data`** (ahí queda la sesión; si se pierde, hay que volver a escanear el QR) |
-| Variables | `WHATSAPP_API_SECRET=<el mismo de la API>` (y opcional `WHATSAPP_DEVICE_NAME`) |
-| Réplicas | **1** (dos procesos con la misma sesión se desconectan entre sí) |
-
-Para vincular el número: entra al panel como dueño → **Agenda → Servicios y recordatorios** → el QR aparece en «WhatsApp»; escanéalo desde el teléfono del negocio (WhatsApp → Dispositivos vinculados). Usa el número del cliente, no el tuyo. La sesión de tu PC (`services/whatsapp/.auth`) **no** se copia al servidor.
-
-## 4. Webhooks y GitHub
-
-1. En cada aplicación de Dokploy: *Deployments* → copia la **Webhook URL**.
-2. En GitHub → *Settings → Secrets and variables → Actions*:
-   - Secrets: `DOKPLOY_WEBHOOK_API`, `DOKPLOY_WEBHOOK_WEB`, `DOKPLOY_WEBHOOK_WHATSAPP` (los que falten se saltan: las imágenes igual se publican).
-   - Variable: `NEXT_PUBLIC_API_URL`.
-3. Haz push a `main`: `.github/workflows/deploy.yml` construye las imágenes arm64, las sube a GHCR y llama a los webhooks.
-4. Primer despliegue: si GHCR creó los paquetes como privados, mantenlos así y usa el token del paso 2 en Dokploy.
-
-## 5. Object Storage (para backups y, más adelante, XML/PDF)
+## 6. Object Storage (para backups y, más adelante, XML/PDF)
 
 1. OCI Console → *Storage → Buckets* → crea `facturacion-backups` y `facturacion-docs` (privados).
 2. Perfil de usuario → *Customer secret keys* → genera una (access key + secret; el secret solo se muestra una vez).
-3. En Dokploy → *Settings → S3 Destinations*:
-   - Endpoint: `https://<namespace>.compat.objectstorage.<región>.oraclecloud.com`
-   - Region: la de tu tenancy (p. ej. `us-ashburn-1`), Bucket: `facturacion-backups`.
-   - Activa *path style* si el formulario lo ofrece.
+3. En Dokploy → *Settings → S3 Destinations*: endpoint
+   `https://<namespace>.compat.objectstorage.<región>.oraclecloud.com`, la región de tu tenancy, bucket
+   `facturacion-backups`, *path style* si el formulario lo ofrece.
 
-## 6. Verificación
+## 7. Verificación
 
 ```bash
 curl https://api.tudominio.com/health   # {"status":"ok"}
 curl https://api.tudominio.com/ready    # {"status":"ready"}  → hay conexión a Postgres
 ```
 
-Abre `https://app.tudominio.com` y entra con `ADMIN_EMAIL` / `ADMIN_PASSWORD` (la empresa la creó la API al arrancar). Después:
+Abre `https://app.tudominio.com` y entra con `ADMIN_EMAIL` / `ADMIN_PASSWORD` (la empresa la creó la API al arrancar).
+Después:
 
 1. **Usuarios y roles**: crea las cuentas del cliente (por ejemplo, con el rol «Administrador de agenda»).
-2. **Agenda → Servicios y recordatorios**: servicios, horario, vincular WhatsApp, «Enviar prueba» por WhatsApp y correo, y encender «Reservas en línea» si el cliente las usa (`https://app.tudominio.com/reservar`).
+2. **Agenda → Servicios y recordatorios**: servicios, horario, vincular WhatsApp, «Enviar prueba» por WhatsApp y correo,
+   y encender «Reservas en línea» si el cliente las usa (`https://app.tudominio.com/reservar`).
 3. Una cita de prueba con tu teléfono: debe llegar el aviso de «agendada».
 
-**Flujo de trabajo:** se desarrolla en `dev`; para publicar, se lleva `dev` a `main` y se hace push. Cada push a `main` reconstruye las imágenes y redespliega. Las migraciones se aplican solas al arrancar la API.
+**Flujo de trabajo:** se desarrolla en `dev`; para publicar, se lleva `dev` a `main` y se hace push. Dokploy
+reconstruye y redespliega solo. Las migraciones se aplican solas al arrancar la API.
 
 ## Problemas comunes
 
 | Síntoma | Causa probable |
 |---|---|
-| `exec format error` al arrancar | La imagen no es arm64. Revisa `platforms: linux/arm64` en `deploy.yml`. |
-| Let's Encrypt no emite el certificado | Puertos 80/443 cerrados en la Security List u OS, o DNS aún sin propagar. |
+| El build de `api` o `web` falla con `tsconfig.base.json not found` | Docker Context Path no es la raíz del repositorio (`.`). |
+| La web carga pero no inicia sesión / llama a `localhost:3001` | Falta el Build-time Argument `NEXT_PUBLIC_API_URL` (o se agregó sin redesplegar). |
+| Let's Encrypt no emite el certificado | Puertos 80/443 cerrados, DNS aún sin propagar, o el registro de Cloudflare con proxy (nube naranja). |
 | Login funciona pero el panel dice "no autenticado" | `COOKIE_DOMAIN` mal puesto (debe empezar con punto) o `WEB_ORIGIN` no coincide exactamente con la URL del navegador. |
-| `permission denied for table …` | Las tablas se crearon con otro rol: ejecuta de nuevo `setup-roles.sql` **antes** de la primera migración. |
+| `permission denied for table …` | Las tablas se crearon con otro rol: ejecuta de nuevo los roles de §1 **antes** de la primera migración. |
 | `prisma migrate deploy` falla en el arranque | `DATABASE_URL_MIGRATE` apunta al rol equivocado o a un host público en lugar del interno. |
+| WhatsApp «sin configurar» en la agenda | `WHATSAPP_API_URL` no usa el App Name interno del servicio, o el secreto no es el mismo en los dos. |
